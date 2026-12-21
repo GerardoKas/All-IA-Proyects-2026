@@ -1,0 +1,13 @@
+# File Explorer PyQt6 - Dependencies
+# Core GUI framework
+PyQt6>=6.5.0
+
+# Image processing for thumbnails (optional but recommended)
+Pillow>=9.0.0
+
+# Recycle bin support (optional alternative to Windows API)
+send2trash>=1.8.0
+
+# Note: The following are part of Python standard library and don't need to be installed:
+# - os, sys, platform, ctypes, subprocess, shutil, re, uuid, pathlib
+# - They are included with Python installations

@@ -1,0 +1,14 @@
+PyPDF2==3.0.1
+Pillow>=9.0.0
+pdf2image==1.16.3
+ttkwidgets==0.13.0
+tkinterdnd2>=0.7.0
+pymupdf>=1.24
+# OCR de páginas sin capa de texto (Windows.Media.Ocr). Solo Windows.
+winrt-runtime>=3.0
+winrt-Windows.Foundation>=3.0
+winrt-Windows.Media.Ocr>=3.0
+winrt-Windows.Graphics.Imaging>=3.0
+winrt-Windows.Storage>=3.0
+winrt-Windows.Storage.Streams>=3.0
+winrt-Windows.Globalization>=3.0

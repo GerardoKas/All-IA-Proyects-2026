@@ -1,0 +1,4 @@
+pygame
+mutagen
+tkinterdnd2
+yt-dlp

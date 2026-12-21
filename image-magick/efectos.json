@@ -1,0 +1,496 @@
+{
+  "metadata": {
+    "app_name": "ImageMagick Effects Studio",
+    "version": "1.0",
+    "description": "Default effects configuration",
+    "created_at": "2026-04-16T16:03:02.415512"
+  },
+  "effects": {
+    "blurred": {
+      "name": "Blurrear",
+      "command": "magick {input} -blur {radius}x{sigma} {output}",
+      "parameters": {
+        "radius": 0,
+        "sigma": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        },
+        "sigma": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        }
+      },
+      "description": "Applies gaussian blur to the image"
+    },
+    "brightness": {
+      "name": "Brightness",
+      "command": "convert {input} -brightness-contrast {brightness}x0 {output}",
+      "parameters": {
+        "brightness": 0
+      },
+      "parameter_ranges": {
+        "brightness": {
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "type": "int"
+        }
+      },
+      "description": "Adjusts image brightness"
+    },
+    "contrast": {
+      "name": "Contrast",
+      "command": "convert {input} -brightness-contrast 0x{contrast} {output}",
+      "parameters": {
+        "contrast": 0
+      },
+      "parameter_ranges": {
+        "contrast": {
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "type": "int"
+        }
+      },
+      "description": "Adjusts image contrast"
+    },
+    "saturation": {
+      "name": "Saturation",
+      "command": "convert {input} -modulate 100,{saturation} {output}",
+      "parameters": {
+        "saturation": 100
+      },
+      "parameter_ranges": {
+        "saturation": {
+          "min": 0,
+          "max": 200,
+          "default": 100,
+          "type": "int"
+        }
+      },
+      "description": "Adjusts color saturation"
+    },
+    "charcoal": {
+      "name": "Charcoal",
+      "command": "convert {input} -charcoal {radius}x{sigma} {output}",
+      "parameters": {
+        "radius": 0,
+        "sigma": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        },
+        "sigma": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        }
+      },
+      "description": "Creates charcoal drawing effect"
+    },
+    "oil_paint": {
+      "name": "Oil Paint",
+      "command": "convert {input} -paint {radius} {output}",
+      "parameters": {
+        "radius": 1
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 1,
+          "max": 10,
+          "default": 1,
+          "type": "int"
+        }
+      },
+      "description": "Applies oil painting effect"
+    },
+    "sketch": {
+      "name": "Sketch",
+      "command": "convert {input} -sketch {radius} {output}",
+      "parameters": {
+        "radius": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        }
+      },
+      "description": "Creates pencil sketch effect"
+    },
+    "emboss": {
+      "name": "Emboss",
+      "command": "convert {input} -emboss {radius} {output}",
+      "parameters": {
+        "radius": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 10,
+          "default": 0,
+          "type": "float"
+        }
+      },
+      "description": "Creates emboss 3D effect"
+    },
+    "edge": {
+      "name": "Edge Detection",
+      "command": "convert {input} -edge {radius} {output}",
+      "parameters": {
+        "radius": 1
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 10,
+          "default": 1,
+          "type": "float"
+        }
+      },
+      "description": "Detects edges in the image"
+    },
+    "sepia": {
+      "name": "Sepia Tone",
+      "command": "convert {input} -sepia-tone {threshold} {output}",
+      "parameters": {
+        "threshold": 0.8
+      },
+      "parameter_ranges": {
+        "threshold": {
+          "min": 0,
+          "max": 1,
+          "default": 0.8,
+          "type": "float"
+        }
+      },
+      "description": "Applies sepia tone effect"
+    },
+    "grayscale": {
+      "name": "Grayscale",
+      "command": "convert {input} -colorspace Gray {output}",
+      "parameters": {},
+      "parameter_ranges": {},
+      "description": "Converts to grayscale"
+    },
+    "vintage": {
+      "name": "Vintage",
+      "command": "convert {input} -sepia-tone {threshold} -vignette {radius}x{sigma}+0+0 {output}",
+      "parameters": {
+        "threshold": 0.6,
+        "radius": 0.5,
+        "sigma": 0.1
+      },
+      "parameter_ranges": {
+        "threshold": {
+          "min": 0,
+          "max": 1,
+          "default": 0.6,
+          "type": "float"
+        },
+        "radius": {
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "type": "float"
+        },
+        "sigma": {
+          "min": 0,
+          "max": 1,
+          "default": 0.1,
+          "type": "float"
+        }
+      },
+      "description": "Applies vintage effect with vignette"
+    },
+    "polaroid": {
+      "name": "Polaroid",
+      "command": "convert {input} -polaroid {angle} {output}",
+      "parameters": {
+        "angle": 0
+      },
+      "parameter_ranges": {
+        "angle": {
+          "min": -180,
+          "max": 180,
+          "default": 0,
+          "type": "float"
+        }
+      },
+      "description": "Creates polaroid photo effect"
+    },
+     "gamma": {
+      "name": "Gamma",
+      "command": "convert {input} -gamma {radius} {output}",
+      "parameters": {
+        "radius": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 4,
+          "default": 1.1,
+          "type": "float"
+        }
+      },
+      "description": "Adjusts gamma correction"
+    },
+     "sharpen": {
+      "name": "sharpen",
+      "command": "convert {input} -adaptive-sharpen {radius}x2 {output}",
+      "parameters": {
+        "radius": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 40,
+          "default": 1,
+          "type": "int"
+        }
+      },
+      "description": "sharpen"
+    },
+    "median": {
+      "name": "median",
+      "command": "convert {input} -median {radius} {output}",
+      "parameters": {
+        "radius": 0
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 1,
+          "max": 7,
+          "default": 1,
+          "type": "int"
+        }
+      },
+      "description": "sharpen"
+    },
+    "red_channel": {
+      "name": "Red Channel",
+      "command": "convert {input} -channel R -level {level}% {output}",
+      "parameters": {
+        "level": 100
+      },
+      "parameter_ranges": {
+        "level": {
+          "min": 0,
+          "max": 200,
+          "default": 100,
+          "type": "int"
+        }
+      },
+      "description": "Adjust red channel intensity"
+    },
+    "green_channel": {
+      "name": "Green Channel",
+      "command": "convert {input} -channel G -level {level}% {output}",
+      "parameters": {
+        "level": 100
+      },
+      "parameter_ranges": {
+        "level": {
+          "min": 0,
+          "max": 200,
+          "default": 100,
+          "type": "int"
+        }
+      },
+      "description": "Adjust green channel intensity"
+    },
+    "blue_channel": {
+      "name": "Blue Channel",
+      "command": "convert {input} -channel B -level {level}% {output}",
+      "parameters": {
+        "level": 100
+      },
+      "parameter_ranges": {
+        "level": {
+          "min": 0,
+          "max": 200,
+          "default": 100,
+          "type": "int"
+        }
+      },
+      "description": "Adjust blue channel intensity"
+    },
+    "hue_rotation": {
+      "name": "Hue Rotation",
+      "command": "convert {input} -modulate 100,100,{hue} {output}",
+      "parameters": {
+        "hue": 100
+      },
+      "parameter_ranges": {
+        "hue": {
+          "min": 0,
+          "max": 200,
+          "default": 100,
+          "type": "int"
+        }
+      },
+      "description": "Rotate image hue"
+    },
+    "noise_reduction": {
+      "name": "Noise Reduction",
+      "command": "convert {input} -despeckle -enhance {output}",
+      "parameters": {},
+      "parameter_ranges": {},
+      "description": "Reduce noise in the image"
+    },
+    "vignette": {
+      "name": "Vignette",
+      "command": "convert {input} -vignette {radius}x{sigma}+0+0 {output}",
+      "parameters": {
+        "radius": 0.5,
+        "sigma": 0.1
+      },
+      "parameter_ranges": {
+        "radius": {
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "type": "float"
+        },
+        "sigma": {
+          "min": 0,
+          "max": 1,
+          "default": 0.1,
+          "type": "float"
+        }
+      },
+      "description": "Add vignette effect"
+    },
+    "invert": {
+      "name": "Invert Colors",
+      "command": "convert {input} -negate {output}",
+      "parameters": {},
+      "parameter_ranges": {},
+      "description": "Invert all colors in the image"
+    },
+    "solarize": {
+      "name": "Solarize",
+      "command": "convert {input} -solarize {threshold} {output}",
+      "parameters": {
+        "threshold": 50
+      },
+      "parameter_ranges": {
+        "threshold": {
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "type": "int"
+        }
+      },
+      "description": "Solarize effect"
+    },
+    "posterize": {
+      "name": "Posterize",
+      "command": "convert {input} -posterize {levels} {output}",
+      "parameters": {
+        "levels": 4
+      },
+      "parameter_ranges": {
+        "levels": {
+          "min": 2,
+          "max": 16,
+          "default": 4,
+          "type": "int"
+        }
+      },
+      "description": "Reduce color levels"
+    },
+    "threshold": {
+      "name": "Threshold",
+      "command": "convert {input} -threshold {value}% {output}",
+      "parameters": {
+        "value": 50
+      },
+      "parameter_ranges": {
+        "value": {
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "type": "int"
+        }
+      },
+      "description": "Apply threshold effect"
+    },
+    "normalize": {
+      "name": "Normalize",
+      "command": "convert {input} -normalize {output}",
+      "parameters": {},
+      "parameter_ranges": {},
+      "description": "Normalize image contrast"
+    },
+    "equalize": {
+      "name": "Equalize",
+      "command": "convert {input} -equalize {output}",
+      "parameters": {},
+      "parameter_ranges": {},
+      "description": "Equalize image histogram"
+    },
+    "resize_width": {
+      "name": "Resize Width",
+      "command": "convert {input} -resize {width}x {output}",
+      "parameters": {
+        "width": 0
+      },
+      "parameter_ranges": {
+        "width": {
+          "min": -10,
+          "max": 10,
+          "default": 0,
+          "type": "int"
+        }
+      },
+      "description": "Resize image width (+1 enlarge, -1 shrink)"
+    },
+    "resize_height": {
+      "name": "Resize Height", 
+      "command": "convert {input} -resize x{height} {output}",
+      "parameters": {
+        "height": 0
+      },
+      "parameter_ranges": {
+        "height": {
+          "min": -10,
+          "max": 10,
+          "default": 0,
+          "type": "int"
+        }
+      },
+      "description": "Resize image height (+1 enlarge, -1 shrink)"
+    },
+    "rotate": {
+      "name": "Rotate",
+      "command": "magick {input} -rotate {angle} {output}",
+      "parameters": {
+        "angle": 0
+      },
+      "parameter_ranges": {
+        "angle": {
+          "min": -180,
+          "max": 180,
+          "default": 0,
+          "type": "int"
+        }
+      },
+      "description": "Rotate image by specified angle"
+    }
+  }
+}

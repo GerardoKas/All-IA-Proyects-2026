@@ -1,0 +1,2 @@
+# No requiere dependencias Python externas.
+# Requiere en el PATH: 7-Zip (7z.exe) y wkhtmltopdf.

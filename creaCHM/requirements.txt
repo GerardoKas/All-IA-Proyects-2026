@@ -1,0 +1,2 @@
+# tkinterdnd2 habilita drag & drop en la GUI; la app funciona sin él (fallback a tk.Tk)
+tkinterdnd2>=0.3.7

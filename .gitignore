@@ -1,0 +1,25 @@
+# ============================================================
+#  Lista blanca: se ignora TODO y se vuelven a incluir solo
+#  los tipos de archivo del proyecto.
+# ============================================================
+
+# Ignorar absolutamente todo
+*
+!*/
+
+# Incluir este propio archivo
+!.gitignore
+
+# --- Tipos de archivo incluidos ---
+!*.py
+!*.txt
+!*.bat
+!*.json
+!*.exe
+!*.png
+!*.ico
+!*.md
+
+# --- Exclusiones explicitas (tienen prioridad) ---
+# Carpeta de compilacion interna, no se sube
+.build/

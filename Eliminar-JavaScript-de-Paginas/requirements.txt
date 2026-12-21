@@ -1,0 +1,2 @@
+# Este script usa unicamente la biblioteca estandar de Python.
+# No se necesitan dependencias externas.

@@ -1,0 +1,3 @@
+# Dependencias del proyecto
+# tkinterdnd2: habilita arrastrar y soltar (drag & drop) de archivos JSON
+tkinterdnd2>=0.7.0

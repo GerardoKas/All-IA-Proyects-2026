@@ -1,0 +1,1 @@
+# Solo biblioteca estandar de Python (tkinter incluido en el instalador oficial).

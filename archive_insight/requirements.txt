@@ -1,0 +1,8 @@
+# ArchiveInsight no requiere dependencias externas obligatorias.
+# Python 3.8+ con tkinter (incluido en el instalador oficial de Python para Windows).
+#
+# Dependencia opcional:
+#   tkinterdnd2 -> arrastrar y soltar carpetas en la GUI (gui.py / buscar.py)
+#
+# Para instalarla:
+#   pip install tkinterdnd2

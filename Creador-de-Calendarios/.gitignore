@@ -1,0 +1,6 @@
+#nousar
+venv/
+old_NotUsed/
+__pycache__
+
+

@@ -1,0 +1,12 @@
+# Dependencies for calendar application
+
+# For the new Qt-based version (recommended)
+PyQt5>=5.15.9           # Qt5 framework for Python
+PyQtWebEngine>=5.15.6   # WebEngine component for Qt5
+
+# Standard library modules also used:
+# - calendar (calendar generation)
+# - datetime (date/time handling)
+# - tempfile (temporary file creation)
+# - os (operating system interface)
+# - webbrowser (for opening URLs)

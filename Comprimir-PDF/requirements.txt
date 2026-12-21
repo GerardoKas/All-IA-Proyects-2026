@@ -1,0 +1,6 @@
+# Dependencias de Comprimir PDF
+# tkinterdnd2 es OPCIONAL: habilita drag-and-drop de PDFs a la ventana.
+# Pillow es OPCIONAL pero recomendada: mejor escalado de imagenes (LANCZOS).
+pymupdf>=1.24
+tkinterdnd2>=0.3.0
+pillow>=10.0

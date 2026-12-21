@@ -1,0 +1,6 @@
+# Dependencias de Compresor de Video a MP4
+# tkinterdnd2 es OPCIONAL: habilita drag-and-drop de videos a la ventana.
+# Sin el, la app funciona igual usando el boton "Agregar...".
+#
+# Requisito del sistema: ffmpeg y ffprobe en el PATH (no se instalan por pip).
+tkinterdnd2>=0.3.0

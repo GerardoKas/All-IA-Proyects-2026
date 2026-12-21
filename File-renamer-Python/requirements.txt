@@ -1,0 +1,5 @@
+# Runtime dependencies
+tkinterdnd2
+
+# tkinter is built-in with Python (no extra package needed)
+# pywin32 solo se usa si regeneras manualmente los metadatos del EXE
