@@ -19,6 +19,8 @@
 !*.png
 !*.ico
 !*.md
+!*.html
+!*.htm
 
 # --- Exclusiones explicitas (tienen prioridad) ---
 # Carpeta de compilacion interna, no se sube

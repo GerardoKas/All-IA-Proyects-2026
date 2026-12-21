@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calendario Anual {{YEAR}}</title>
+    <style>
+        @page {
+            size: A4 landscape;
+            margin: 10mm;
+        }
+        
+        body {
+            font-family: 'Segoe UI', 'Arial', sans-serif;
+            margin: 0;
+            padding: 8mm;
+            background: #f5f7fa;
+            box-sizing: border-box;
+            font-size: 9px;
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        @media screen {
+            body {
+                font-size: 12px;
+            }
+        }
+
+        @media print {
+            body {
+                width: 297mm;
+                height: 210mm;
+            }
+        }
+        
+        .year-header {
+            text-align: center;
+            font-size: 28px;
+            font-weight: bold;
+            color: #2c3e50;
+            margin-bottom: 10mm;
+            padding: 6mm 0;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            border-bottom: 3px solid #3498db;
+        }
+
+        @media screen {
+            .year-header {
+                font-size: 36px;
+            }
+        }
+        
+        .calendar-year {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            height: 100%;
+        }
+        
+        .month-header {
+            background-color: #3498db;
+            color: white;
+            font-weight: bold;
+            text-align: center;
+            padding: 3mm;
+            font-size: 11px;
+            border: none;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+        
+        .day-header {
+            background-color: #5dade2;
+            color: white;
+            font-weight: bold;
+            text-align: center;
+            padding: 1mm;
+            font-size: 8px;
+            border: 1px solid #3498db;
+            height: 8mm;
+        }
+        
+        .day-cell {
+            border: 1px solid #bdc3c7;
+            text-align: center;
+            vertical-align: middle;
+            padding: 0;
+            height: 15mm;
+            font-size: 9px;
+            position: relative;
+            background: white;
+        }
+
+        @media screen {
+            .day-cell {
+                height: 30px;
+                font-size: 12px;
+            }
+        }
+        
+        .day-number {
+            font-weight: 600;
+            color: #2c3e50;
+            font-size: 10px;
+            text-align: center;
+            line-height: 15mm;
+            width: 100%;
+            height: 15mm;
+            margin: 0;
+            padding: 0;
+        }
+
+        @media screen {
+            .day-number {
+                font-size: 14px;
+                line-height: 30px;
+                height: 30px;
+            }
+        }
+        
+        .other-month {
+            background-color: #f8f9fa;
+            color: #adb5bd;
+        }
+        
+        .weekend {
+            background-color: #fff5f5;
+            color: #e74c3c;
+        }
+        
+        .holiday {
+            background-color: #ffebee;
+            color: #c62828;
+            font-weight: bold;
+            border: 2px solid #e74c3c;
+        }
+        
+        .today {
+            background-color: #27ae60 !important;
+            color: white !important;
+            font-weight: bold !important;
+            border: 2px solid #229954 !important;
+        }
+        
+        .month-row {
+            page-break-inside: avoid;
+        }
+        
+        .semester {
+            margin-bottom: 15mm;
+            height: 45%;
+            display: block;
+            background: #f8f9fa;
+            border: 2px solid #dee2e6;
+            padding: 6mm;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            page-break-inside: avoid;
+        }
+        
+        .holiday-name {
+            font-size: 8px;
+            color: #c62828;
+            font-weight: bold;
+            position: absolute;
+            bottom: 1mm;
+            left: 1mm;
+            right: 1mm;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+        
+        .month-table {
+            width: 32%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border: 1px solid #dee2e6;
+            background: white;
+            margin-right: 1%;
+        }
+        
+        .month-table:last-child {
+            margin-right: 0;
+        }
+        
+        .month-table td {
+            width: 14.28571429%;
+        }
+        
+        .month-table th {
+            width: 14.28571429%;
+        }
+        
+        .legend {
+            margin-top: 15mm;
+            font-size: 10px;
+            text-align: center;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 3mm;
+            border-radius: 6px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        
+        .legend-item {
+            display: inline-block;
+            margin: 0 15px;
+        }
+        
+        .legend-color {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid rgba(51, 51, 51, 0.3);
+            margin-right: 6px;
+            vertical-align: middle;
+            border-radius: 3px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+
+        @media print {
+            body {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            .semester {
+                page-break-after: always;
+            }
+
+            .semester:last-child {
+                page-break-after: auto;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="year-header">
+        CALENDARIO {{YEAR}}
+    </div>
+    
+    <div style="height: 100%; width:100%;display: block;">
+        {{SEMESTERS_CONTENT}}
+    </div>
+</body>
+</html>

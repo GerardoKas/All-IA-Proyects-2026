@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creador de Iconos</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: #14161a; color: #eef1f5; }
+  header { padding: 22px 28px 8px; }
+  h1 { margin: 0; font-size: 26px; }
+  p.sub { margin: 6px 0 0; color: #9aa4b2; }
+  main { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1fr); gap: 22px; padding: 22px 28px 34px; }
+  section { background: #1d2026; border: 1px solid #2c313b; border-radius: 14px; padding: 18px; }
+  .drop { border: 2px dashed #465064; border-radius: 12px; padding: 26px; text-align: center; color: #aeb7c4; }
+  .drop.drag { border-color: #6aa9ff; background: #223047; }
+  input[type=file] { display: none; }
+  label.file { display: inline-block; margin-top: 14px; padding: 10px 16px; border-radius: 9px; background: #2f6fed; color: #fff; cursor: pointer; }
+  .preview-wrap { min-height: 320px; display: grid; place-items: center; background:
+    repeating-conic-gradient(#262b33 0% 25%, #1b1f25 0% 50%) 0 0/24px 24px;
+    border-radius: 12px; }
+  #preview { max-width: 320px; max-height: 320px; image-rendering: pixelated; }
+  .row { display: grid; grid-template-columns: 110px 1fr 54px; gap: 10px; align-items: center; margin: 12px 0; }
+  input[type=range] { width: 100%; }
+  input[type=number], input[type=color], select { width: 100%; background: #11141a; color: #eef1f5; border: 1px solid #3a4250; border-radius: 8px; padding: 8px; }
+  .checks { display: flex; gap: 16px; align-items: center; margin: 10px 0 16px; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; }
+  a.btn, button { display: inline-block; padding: 10px 14px; border-radius: 9px; border: 0; background: #2f6fed; color: #fff; text-decoration: none; cursor: pointer; font-weight: 600; }
+  a.btn.secondary { background: #303746; }
+  .hint { color: #8f99a8; font-size: 13px; margin-top: 10px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Creador de Iconos</h1>
+  <p class="sub">Sube una imagen, ajusta el icono y expórtalo como PNG o ICO multiresolución.</p>
+</header>
+<main>
+  <section>
+    <div id="drop" class="drop">
+      <strong>Arrastra una imagen aquí</strong><br>
+      o <label class="file">Elegir archivo<input id="file" type="file" accept="image/*"></label>
+      <div id="fileName" class="hint"></div>
+    </div>
+    <div class="preview-wrap"><img id="preview" alt="Vista previa del icono"></div>
+  </section>
+
+  <section>
+    <h2 style="margin-top:0">Ajustes</h2>
+    <div class="row"><label for="size">Tamaño</label><input id="size" type="range" min="16" max="1024" step="16" value="256"><input id="sizeVal" type="number" min="16" max="1024" value="256"></div>
+    <div class="row"><label for="padding">Relleno</label><input id="padding" type="range" min="0" max="45" value="10"><input id="paddingVal" type="number" min="0" max="45" value="10"></div>
+    <div class="row"><label for="radius">Radio</label><input id="radius" type="range" min="0" max="50" value="0"><input id="radiusVal" type="number" min="0" max="50" value="0"></div>
+    <div class="row"><label for="zoom">Zoom</label><input id="zoom" type="range" min="50" max="200" value="100"><input id="zoomVal" type="number" min="50" max="200" value="100"></div>
+    <div class="row"><label for="offsetX">Offset X</label><input id="offsetX" type="range" min="-50" max="50" value="0"><input id="offsetXVal" type="number" min="-50" max="50" value="0"></div>
+    <div class="row"><label for="offsetY">Offset Y</label><input id="offsetY" type="range" min="-50" max="50" value="0"><input id="offsetYVal" type="number" min="-50" max="50" value="0"></div>
+
+    <div class="row"><label for="bg">Fondo</label><input id="bg" type="color" value="#1d2026"></div>
+    <div class="checks">
+      <label><input id="transparent" type="checkbox"> Transparente</label>
+    </div>
+
+    <div class="actions">
+      <a id="pngBtn" class="btn" href="#">Descargar PNG</a>
+      <a id="icoBtn" class="btn secondary" href="#">Descargar ICO</a>
+    </div>
+    <div class="hint">El ICO incluye tamaños 16, 24, 32, 48, 64, 128 y 256 px.</div>
+  </section>
+</main>
+
+<script>
+const fileInput = document.getElementById('file');
+const drop = document.getElementById('drop');
+const preview = document.getElementById('preview');
+const ids = ['size','padding','radius','zoom','offsetX','offsetY'];
+let uploaded = false;
+
+function params() {
+  const p = new URLSearchParams();
+  p.set('size', document.getElementById('size').value);
+  p.set('padding', document.getElementById('padding').value);
+  p.set('radius', document.getElementById('radius').value);
+  p.set('zoom', document.getElementById('zoom').value);
+  p.set('offset_x', document.getElementById('offsetX').value);
+  p.set('offset_y', document.getElementById('offsetY').value);
+  p.set('bg', document.getElementById('transparent').checked ? '' : document.getElementById('bg').value);
+  return p;
+}
+
+function refresh() {
+  if (!uploaded) return;
+  const q = params().toString();
+  preview.src = '/api/preview?' + q + '&t=' + Date.now();
+  document.getElementById('pngBtn').href = '/api/export?format=png&' + q;
+  document.getElementById('icoBtn').href = '/api/export?format=ico&' + q;
+}
+
+async function upload(file) {
+  if (!file) return;
+  document.getElementById('fileName').textContent = file.name;
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/upload', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) { alert(data.error || 'No se pudo subir la imagen'); return; }
+  uploaded = true;
+  refresh();
+}
+
+fileInput.addEventListener('change', e => upload(e.target.files[0]));
+['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('drag'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('drag'); }));
+drop.addEventListener('drop', e => upload(e.dataTransfer.files[0]));
+
+ids.forEach(id => {
+  const range = document.getElementById(id);
+  const num = document.getElementById(id + 'Val');
+  range.addEventListener('input', () => { num.value = range.value; refresh(); });
+  num.addEventListener('input', () => { range.value = num.value; refresh(); });
+});
+document.getElementById('bg').addEventListener('input', refresh);
+document.getElementById('transparent').addEventListener('change', refresh);
+</script>
+</body>
+</html>
