@@ -1,9 +1,40 @@
 import io
+import logging
 import os
 import tempfile
 
 from flask import Flask, jsonify, render_template, request, send_file
 from PIL import Image, ImageDraw
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "creador_iconos.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 app = Flask(__name__)
 
@@ -108,8 +139,10 @@ def upload():
         img = Image.open(f.stream)
         img.load()
     except Exception as e:
+        logging.error("Error subiendo imagen: %s", e)
         return jsonify({"error": f"Invalid image: {e}"}), 400
     img.convert("RGBA").save(os.path.join(UPLOAD_DIR, "source.png"))
+    logging.info("Imagen subida: %sx%s", img.width, img.height)
     return jsonify({"ok": True, "width": img.width, "height": img.height})
 
 
@@ -133,6 +166,7 @@ def export():
     fmt = request.args.get("format", "png")
     p = parse_params(request.args)
     icon = render_icon(src, p)
+    logging.info("Exportacion de icono: formato=%s size=%s", fmt, p["size"])
 
     buf = io.BytesIO()
     if fmt == "ico":

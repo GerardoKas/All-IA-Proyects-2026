@@ -24,7 +24,7 @@ Para instalarlas: `pip install -r requirements.txt` o ejecutar `instalar-depende
 ### Interfaz grafica
 
 ```
-python gui.py
+python archive_insight.py
 ```
 
 o desde `ejecutar.bat` -> opcion 1.

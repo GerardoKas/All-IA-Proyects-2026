@@ -1,0 +1,10 @@
+{
+  "urls": [
+    "https://www.youtube.com/watch?v=gGwObSCv020"
+  ],
+  "outputDir": "C:\\Users\\gerar\\Desktop\\YouTubeDownloader\\downloads",
+  "quality": "360p",
+  "playlist": false,
+  "subtitles": true,
+  "subtitleLangs": "es,en"
+}

@@ -12,9 +12,41 @@ Exit code is 0 if the files are identical, 1 if they differ, 2 on error.
 
 import argparse
 import difflib
+import logging
+import os
 import sys
 from pathlib import Path
 
+APP_DIR = Path(os.environ.get("APP_DIR", Path(__file__).resolve().parent))
+logging.basicConfig(
+    filename=str(APP_DIR / "file_compare.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 def read_lines(path: Path, ignore_whitespace: bool) -> list[str]:
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -72,15 +104,18 @@ def main() -> int:
             print(f"error: {path} is not a file", file=sys.stderr)
             return 2
 
+    logging.info("Comparacion iniciada: %s vs %s", path_a, path_b)
     try:
         a_lines = read_lines(path_a, args.ignore_whitespace)
         b_lines = read_lines(path_b, args.ignore_whitespace)
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        logging.error("Error leyendo archivos: %s", exc)
         return 2
 
     if a_lines == b_lines:
         print("Files are identical.")
+        logging.info("Comparacion finalizada: archivos identicos")
         if args.similarity:
             print(f"Similarity: {similarity(a_lines, b_lines):.1f}%")
         return 0
@@ -88,6 +123,7 @@ def main() -> int:
     print(f"Similarity: {similarity(a_lines, b_lines):.1f}%\n")
     diff = unified_diff if args.unified else context_diff
     print(diff(str(path_a), str(path_b), a_lines, b_lines))
+    logging.info("Comparacion finalizada: archivos diferentes")
     return 1
 
 

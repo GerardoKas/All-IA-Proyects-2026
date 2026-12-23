@@ -1,8 +1,39 @@
 import argparse
+import logging
 import os
 from typing import List, Optional, Tuple
 from PIL import Image
 
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "creaGIFS.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 def natural_key(s: str) -> List:
     out = []
@@ -98,10 +129,13 @@ def main():
     size = parse_size(args.size) if args.size else None
     files = collect_images(args.inputs)
     if not files:
+        logging.warning("No se encontraron imagenes validas")
         raise SystemExit("No se encontraron imágenes válidas")
+    logging.info("Creacion de GIF iniciada: %s imagenes -> %s", len(files), args.output)
     frames = load_and_prepare(files, size)
     save_gif(frames, args.output, args.duration, args.loop, args.optimize, args.disposal)
     print(args.output)
+    logging.info("Creacion de GIF finalizada: %s (%s cuadros)", args.output, len(frames))
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ python generate_sounds.py
 ## 使用方法
 
 - 可执行文件：`PythonDrum.exe`
-- 脚本：`python main.py`
+- 脚本：`python python_drum.py`
 
 应用程序需要 `sounds/` 文件夹与可执行文件/脚本放在一起。
 
@@ -40,7 +40,7 @@ python generate_sounds.py
 
 | 文件 | 描述 |
 |---|---|
-| `main.py` | 主音序器应用程序 |
+| `python_drum.py` | 主音序器应用程序 |
 | `audio_effects.py` | 音频效果 |
 | `generate_sounds.py` | 生成 `sounds/` 中的 WAV 文件 |
 | `sounds/` | WAV 音频采样 |

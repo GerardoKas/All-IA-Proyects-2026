@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import threading
@@ -8,6 +9,107 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 DEFAULT_EXTENSIONS = ".htm? .txt"
 ENCODINGS = ("utf-8", "cp1252", "latin-1")
+
+APP_DIR = Path(os.environ.get("APP_DIR", Path(__file__).resolve().parent))
+LOG_FILE = APP_DIR / "reemplazar-texto.log"
+logging.basicConfig(
+    filename=str(LOG_FILE),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+
+
+
+# ---------------------------------------------------------------------------
+# Menu contextual de portapapeles para campos de texto + DnD de archivos
+# ---------------------------------------------------------------------------
+try:
+    from tkinterdnd2 import DND_FILES as _DND_FILES, TkinterDnD as _TkinterDnD
+except Exception:
+    _DND_FILES = _TkinterDnD = None
+
+_CTX_TYPES = (tk.Text, tk.Entry)
+try:
+    from tkinter import ttk as _ttk_ctx
+    _CTX_TYPES = _CTX_TYPES + (_ttk_ctx.Entry,)
+except Exception:
+    pass
+
+
+def attach_text_context_menu(root):
+    """Menu contextual (Cortar/Copiar/Pegar/Deshacer/Seleccionar todo) en Entry/Text."""
+    def _show(event):
+        w = event.widget
+        if w is None or not isinstance(w, _CTX_TYPES):
+            return
+        try:
+            state = str(w.cget("state"))
+        except tk.TclError:
+            state = "normal"
+        try:
+            has_sel = bool(w.selection_present())
+        except tk.TclError:
+            has_sel = False
+        sel_state = "normal" if has_sel else "disabled"
+        menu = tk.Menu(w, tearoff=0)
+        if state != "disabled":
+            menu.add_command(label="Deshacer",
+                             command=lambda w=w: w.event_generate("<<Undo>>"))
+            menu.add_separator()
+            menu.add_command(label="Cortar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_command(label="Pegar",
+                             command=lambda w=w: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+        else:
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_separator()
+        menu.add_command(label="Seleccionar todo",
+                         command=lambda w=w: w.event_generate("<<SelectAll>>"))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    root.bind_all("<Button-3>", _show)
+
+
+def _first_dropped_path(data):
+    import re as _re
+    paths = _re.findall(r"\{([^{}]*)\}", data or "")
+    if not paths:
+        paths = (data or "").split()
+    return paths[0].strip("{}") if paths else ""
+
+
+def enable_file_dnd(root, on_drop):
+    """Registra DnD de archivos en todo el arbol; on_drop(event, path) maneja la caida."""
+    if _TkinterDnD is None:
+        return
+
+    def _drop(event):
+        path = _first_dropped_path(event.data)
+        if path:
+            on_drop(event, path)
+
+    def _register(w):
+        try:
+            w.drop_target_register(_DND_FILES)
+            w.dnd_bind("<<Drop>>", _drop)
+        except tk.TclError:
+            pass
+        for child in w.winfo_children():
+            _register(child)
+
+    _register(root)
+
+def log_info(msg):
+    logging.info(msg)
+
+
+def log_error(msg):
+    logging.error(msg)
 
 
 def parse_extension_patterns(raw_patterns: str) -> list[re.Pattern]:
@@ -268,6 +370,11 @@ class ReplaceTextApp:
 
         self._set_busy(True)
         self.status_var.set("Procesando archivos...")
+        log_info(
+            f"Reemplazo iniciado en {directory}: buscar={search_text!r} "
+            f"reemplazar={replace_text!r} subdirs={self.subdirs_var.get()} "
+            f"case={self.case_var.get()} patrones={ext_patterns!r}"
+        )
 
         worker = threading.Thread(
             target=self._run_worker,
@@ -326,6 +433,12 @@ class ReplaceTextApp:
         self.status_var.set(
             f"Completado: {modified}/{scanned} archivos modificados ({total} reemplazos)."
         )
+        log_info(
+            f"Reemplazo finalizado: {modified}/{scanned} archivos modificados, "
+            f"{total} reemplazos, {len(errors)} errores"
+        )
+        for p, err in errors[:20]:
+            log_error(f"Error en {p}: {err}")
 
         if errors:
             first_errors = "\n".join(f"- {p.name}: {err}" for p, err in errors[:5])
@@ -338,8 +451,15 @@ class ReplaceTextApp:
 
 
 def main() -> None:
-    root = tk.Tk()
-    ReplaceTextApp(root)
+    root = _TkinterDnD.Tk() if _TkinterDnD else tk.Tk()
+    app = ReplaceTextApp(root)
+    attach_text_context_menu(root)
+
+    def _on_dir_drop(event, path):
+        if event.widget is app.dir_entry or os.path.isdir(path):
+            app.dir_var.set(path)
+
+    enable_file_dnd(root, _on_dir_drop)
     root.mainloop()
 
 

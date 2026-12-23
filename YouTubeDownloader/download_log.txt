@@ -1,1 +1,2 @@
-YouTube Downloader log - 2026-12-17 16:56:19
+YouTube Downloader log - 2026-12-23 04:50:38
+Log file: C:\Users\gerar\Desktop\All-IA-Proyects-2026\YouTubeDownloader\download_log.txt

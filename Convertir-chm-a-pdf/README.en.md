@@ -21,7 +21,7 @@ The script checks Python, `7z` and `wkhtmltopdf` and warns if any is missing.
 ## Usage
 
 - Executable: `CHMtoPDF.exe`
-- Script: `python gui.py`
+- Script: `python convertir_chm_a_pdf.py`
 - CLI: `python chm2pdf.py entrada.chm salida.pdf`
 
 In the GUI, choose the `.chm`, the output path, and optionally enable the conversion of accents to HTML entities for greater compatibility.
@@ -30,7 +30,7 @@ In the GUI, choose the `.chm`, the output path, and optionally enable the conver
 
 | File | Description |
 |---|---|
-| `gui.py` | tkinter graphical interface |
+| `convertir_chm_a_pdf.py` | tkinter graphical interface |
 | `chm2pdf.py` | CHM extraction, index parsing and PDF generation |
 | `CHMtoPDF.exe` | Launcher executable with the embedded script |
 | `App.ico` | Application icon |

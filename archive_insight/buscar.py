@@ -27,15 +27,39 @@ LOG_PATH = os.path.join(APP_DIR, "buscar.log")
 DB_PATH = os.path.join(APP_DIR, "archives.db")
 
 # El log se resetea (modo escritura) cada vez que se abre la app
-_log_handle = open(LOG_PATH, "w", encoding="utf-8")
+import logging
+
+logging.basicConfig(
+    filename=LOG_PATH,
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info("Aplicacion cerrada: %s", modo)
+
+
+_atexit_app.register(_log_shutdown)
 
 
 def log_error(text):
-    try:
-        _log_handle.write(text + "\n")
-        _log_handle.flush()
-    except Exception:
-        pass
+    logging.error("%s", text)
 
 
 def format_size(size):

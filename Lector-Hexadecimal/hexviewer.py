@@ -1,9 +1,124 @@
+import logging
 import os
 import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, simpledialog
 import tkinterdnd2
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "hexviewer.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+
+# ---------------------------------------------------------------------------
+# Menu contextual de portapapeles para campos de texto + DnD de archivos
+# ---------------------------------------------------------------------------
+try:
+    from tkinterdnd2 import DND_FILES as _DND_FILES, TkinterDnD as _TkinterDnD
+except Exception:
+    _DND_FILES = _TkinterDnD = None
+
+_CTX_TYPES = (tk.Text, tk.Entry)
+try:
+    from tkinter import ttk as _ttk_ctx
+    _CTX_TYPES = _CTX_TYPES + (_ttk_ctx.Entry,)
+except Exception:
+    pass
+
+
+def attach_text_context_menu(root):
+    """Menu contextual (Cortar/Copiar/Pegar/Deshacer/Seleccionar todo) en Entry/Text."""
+    def _show(event):
+        w = event.widget
+        if w is None or not isinstance(w, _CTX_TYPES):
+            return
+        try:
+            state = str(w.cget("state"))
+        except tk.TclError:
+            state = "normal"
+        try:
+            has_sel = bool(w.selection_present())
+        except tk.TclError:
+            has_sel = False
+        sel_state = "normal" if has_sel else "disabled"
+        menu = tk.Menu(w, tearoff=0)
+        if state != "disabled":
+            menu.add_command(label="Deshacer",
+                             command=lambda w=w: w.event_generate("<<Undo>>"))
+            menu.add_separator()
+            menu.add_command(label="Cortar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_command(label="Pegar",
+                             command=lambda w=w: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+        else:
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_separator()
+        menu.add_command(label="Seleccionar todo",
+                         command=lambda w=w: w.event_generate("<<SelectAll>>"))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    root.bind_all("<Button-3>", _show)
+
+
+def _first_dropped_path(data):
+    import re as _re
+    paths = _re.findall(r"\{([^{}]*)\}", data or "")
+    if not paths:
+        paths = (data or "").split()
+    return paths[0].strip("{}") if paths else ""
+
+
+def enable_file_dnd(root, on_drop):
+    """Registra DnD de archivos en todo el arbol; on_drop(event, path) maneja la caida."""
+    if _TkinterDnD is None:
+        return
+
+    def _drop(event):
+        path = _first_dropped_path(event.data)
+        if path:
+            on_drop(event, path)
+
+    def _register(w):
+        try:
+            w.drop_target_register(_DND_FILES)
+            w.dnd_bind("<<Drop>>", _drop)
+        except tk.TclError:
+            pass
+        for child in w.winfo_children():
+            _register(child)
+
+    _register(root)
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 HEX_DIGITS = set("0123456789ABCDEF")
 
@@ -38,6 +153,7 @@ class HexViewer(tkinterdnd2.Tk):
             pass
         self.bind("<Control-o>", lambda e: self.open_file())
         self.bind("<Control-c>", lambda e: self.copy_selection())
+        attach_text_context_menu(self)
 
     # ---------- UI ----------
     def _build_menu(self):
@@ -149,6 +265,7 @@ class HexViewer(tkinterdnd2.Tk):
             size = os.path.getsize(path)
         except OSError as e:
             messagebox.showerror("Error", f"No se pudo leer el archivo:\n{e}")
+            logging.error("Error abriendo %s: %s", path, e)
             return
         self._file = f
         self.data = None
@@ -157,6 +274,7 @@ class HexViewer(tkinterdnd2.Tk):
         self.path_var.set(path)
         self.title(f"Visor Hexadecimal - {os.path.basename(path)}")
         self.refresh()
+        logging.info("Archivo abierto: %s (%s bytes)", path, size)
 
     def _on_drop(self, event):
         files = self.tk.splitlist(event.data)

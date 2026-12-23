@@ -9,11 +9,43 @@ Uso:
 """
 
 import argparse
+import logging
 import math
+import os
 import random
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "fractales.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 # Fórmulas seguras permitidas en el evaluador de expresiones
 _NS_SEGURO = {"__builtins__": {}}
@@ -244,9 +276,12 @@ def main():
     p.set_defaults(func=lambda a: imagen_koch(a.profundidad))
 
     args = ap.parse_args()
+    logging.info("Generacion de fractal iniciada: tipo=%s salida=%s",
+                 args.tipo, args.salida)
     img = args.func(args)
     img.save(args.salida)
     print(f"Guardado: {args.salida}")
+    logging.info("Generacion de fractal finalizada: %s", args.salida)
 
 
 if __name__ == "__main__":

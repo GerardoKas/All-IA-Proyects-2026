@@ -45,14 +45,14 @@
    ```
 4. 运行应用程序：
    ```bash
-   python main.py
+   python web_to_pdf.py
    ```
 
 ## 用法
 
 1. 运行应用程序：
    - **可执行文件**：双击 `WebToPDF.exe`
-   - **源代码**：`python main.py`
+   - **源代码**：`python web_to_pdf.py`
 2. 输入网站的 **URL**，选择一个 **本地 HTML 文件**，或指定一个 **文件夹**（将自动使用其主文件）。
 3. 选择最终 PDF 的 **目标路径**。
 4. 配置可用选项：
@@ -118,7 +118,7 @@
 
 ## 项目文件
 
-- `main.py`：主应用程序
+- `web_to_pdf.py`：主应用程序
 - `WebToPDF.exe`：独立可执行文件（使用 `csc.exe` 生成）
 - `WebToPDFLauncher.cs`：用于编译 exe 的 C# 启动器
 - `_patch_version.py`：用于写入 exe 版本元数据的脚本

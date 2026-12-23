@@ -32,7 +32,7 @@ python generate_sounds.py
 ## Uso
 
 - Ejecutable: `PythonDrum.exe`
-- Script: `python main.py`
+- Script: `python python_drum.py`
 
 La app necesita la carpeta `sounds/` junto al ejecutable/script.
 
@@ -40,7 +40,7 @@ La app necesita la carpeta `sounds/` junto al ejecutable/script.
 
 | Archivo | Descripción |
 |---|---|
-| `main.py` | Aplicación principal del secuenciador |
+| `python_drum.py` | Aplicación principal del secuenciador |
 | `audio_effects.py` | Efectos de audio |
 | `generate_sounds.py` | Genera los WAV de `sounds/` |
 | `sounds/` | Muestras de audio WAV |

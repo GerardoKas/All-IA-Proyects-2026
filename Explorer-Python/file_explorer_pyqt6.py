@@ -6,6 +6,7 @@ File explorer with native drag and drop support using PyQt6
 
 import sys
 import os
+import logging
 import platform
 import ctypes
 from ctypes import wintypes
@@ -14,6 +15,36 @@ import uuid
 from pathlib import Path
 import shutil
 import time
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "explorer.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 # Using Windows API for recycle bin
 RECYCLE_BIN_AVAILABLE = True
@@ -8995,18 +9026,23 @@ class FileExplorerWindow(QMainWindow):
 
 def main():
     """Main entry point"""
-    app = QApplication(sys.argv)
-    app.setApplicationName("File Explorer")
-    
-    # Set application style
-    app.setStyle("Fusion")
-    
-    # Create and show main window
-    window = FileExplorerWindow()
-    app.main_window = window  # Set main window reference for global access
-    window.show()
-    
-    sys.exit(app.exec())
+    logging.info("Explorador iniciado")
+    try:
+        app = QApplication(sys.argv)
+        app.setApplicationName("File Explorer")
+
+        # Set application style
+        app.setStyle("Fusion")
+
+        # Create and show main window
+        window = FileExplorerWindow()
+        app.main_window = window  # Set main window reference for global access
+        window.show()
+
+        sys.exit(app.exec())
+    except Exception as e:
+        logging.error("Error fatal en el explorador: %s", e, exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

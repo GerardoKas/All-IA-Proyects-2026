@@ -1,0 +1,19 @@
+{
+  "window_geometry": "1200x720+182+25",
+  "last_document": "D:/(INFORMaTiCa)(Manuales)/+++ POZO CIEGO/gcm - Ordenados Documentos PDF Computers/Ingenieria de Computadores/prueba  ocr compress/Ingenieria del Software -Roger Pressman 6th.Ed.pdf",
+  "preview_dpi": 200,
+  "thumbnail_dpi": 100,
+  "thumbnail_batch_size": 5,
+  "search_pages_mode": false,
+  "page_range": "",
+  "bookmark_search": "",
+  "ocr": {
+    "dpi": 150,
+    "gray": true,
+    "contrast": 1,
+    "sharpen": "off",
+    "threshold": "otsu"
+  },
+  "ocr_preset": "Personalizado",
+  "ocr_preprocess": false
+}

@@ -17,7 +17,7 @@ instalar-dependencias.bat
 ## Использование
 
 - Исполняемый файл: `LectorCSV.exe`
-- Скрипт: `python main.py`
+- Скрипт: `python lector_csv.py`
 
 1. Выберите `.csv` с помощью **Обзор...** или введите путь.
 2. Нажмите **Читать CSV**.
@@ -27,7 +27,7 @@ instalar-dependencias.bat
 
 | Файл | Описание |
 |---|---|
-| `main.py` | GUI-приложение |
+| `lector_csv.py` | GUI-приложение |
 | `LectorCSV.exe` | Исполняемый файл запуска |
 | `App.ico` | Значок приложения |
 | `requirements.txt` | Без внешних зависимостей |

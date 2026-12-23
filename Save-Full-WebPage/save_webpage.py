@@ -9,6 +9,7 @@ Uso:
 """
 
 import base64
+import logging
 import mimetypes
 import os
 import sys
@@ -17,6 +18,36 @@ from urllib.request import url2pathname
 
 import requests
 from bs4 import BeautifulSoup
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "save_webpage.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -180,6 +211,7 @@ def send_to_recycle_bin(path: str) -> None:
 
 
 def save_page(url: str, output: str, keep_date: bool = False, name_suffix: str = "", same_name: bool = False, delete_original: bool = False) -> str:
+    logging.info("Guardado de pagina iniciado: %s -> %s", url, output)
     sess = session()
     url = url.strip().strip("\"'")
     parsed = urlparse(url)
@@ -234,6 +266,7 @@ def save_page(url: str, output: str, keep_date: bool = False, name_suffix: str =
         print(f"Original enviado a la Papelera: {source_path}")
 
     print(f"Listo -> {output}")
+    logging.info("Guardado de pagina finalizado: %s", output)
     return output
 
 

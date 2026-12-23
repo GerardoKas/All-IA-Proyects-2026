@@ -24,7 +24,7 @@
 ### Графический интерфейс
 
 ```
-python gui.py
+python archive_insight.py
 ```
 
 или из `ejecutar.bat` -> вариант 1.

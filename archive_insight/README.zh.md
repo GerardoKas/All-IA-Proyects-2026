@@ -24,7 +24,7 @@
 ### 图形界面
 
 ```
-python gui.py
+python archive_insight.py
 ```
 
 或从 `ejecutar.bat` -> 选项 1。

@@ -32,7 +32,7 @@ python generate_sounds.py
 ## Usage
 
 - Executable: `PythonDrum.exe`
-- Script: `python main.py`
+- Script: `python python_drum.py`
 
 The app needs the `sounds/` folder next to the executable/script.
 
@@ -40,7 +40,7 @@ The app needs the `sounds/` folder next to the executable/script.
 
 | File | Description |
 |---|---|
-| `main.py` | Main sequencer application |
+| `python_drum.py` | Main sequencer application |
 | `audio_effects.py` | Audio effects |
 | `generate_sounds.py` | Generates the WAV files in `sounds/` |
 | `sounds/` | WAV audio samples |

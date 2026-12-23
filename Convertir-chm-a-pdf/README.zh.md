@@ -21,7 +21,7 @@ instalar-dependencias.bat
 ## 用法
 
 - 可执行文件：`CHMtoPDF.exe`
-- 脚本：`python gui.py`
+- 脚本：`python convertir_chm_a_pdf.py`
 - CLI：`python chm2pdf.py entrada.chm salida.pdf`
 
 在 GUI 中选择 `.chm`、输出路径，并可选地启用将重音字符转换为 HTML 实体以提高兼容性。
@@ -30,7 +30,7 @@ instalar-dependencias.bat
 
 | 文件 | 说明 |
 |---|---|
-| `gui.py` | tkinter 图形界面 |
+| `convertir_chm_a_pdf.py` | tkinter 图形界面 |
 | `chm2pdf.py` | CHM 解压、索引解析和 PDF 生成 |
 | `CHMtoPDF.exe` | 内嵌脚本的启动器可执行文件 |
 | `App.ico` | 应用程序图标 |

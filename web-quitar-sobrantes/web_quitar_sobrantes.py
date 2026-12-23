@@ -34,7 +34,7 @@ except Exception as exc:  # pragma: no cover
 
 
 def get_app_dir():
-    env = os.environ.get("WEB_QUITAR_SOBRANTES_DIR")
+    env = os.environ.get("APP_DIR") or os.environ.get("WEB_QUITAR_SOBRANTES_DIR")
     if env:
         return os.path.abspath(env)
     if getattr(sys, "frozen", False):
@@ -1050,6 +1050,23 @@ def setup_logging():
         )
 
     threading.excepthook = _thread_hook
+
+    import atexit as _atexit_app
+    import sys as _sys_app
+
+    _APP_STATE = {"fatal": False}
+
+    def _excepthook_app(exc_type, exc, tb):
+        _APP_STATE["fatal"] = True
+        logger.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+    _sys_app.excepthook = _excepthook_app
+
+    def _log_shutdown():
+        modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+        logger.info("Aplicacion cerrada: %s", modo)
+
+    _atexit_app.register(_log_shutdown)
 
 
 def set_app_user_model_id():

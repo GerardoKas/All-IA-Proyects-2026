@@ -32,7 +32,7 @@ python generate_sounds.py
 ## Использование
 
 - Исполняемый файл: `PythonDrum.exe`
-- Скрипт: `python main.py`
+- Скрипт: `python python_drum.py`
 
 Приложению нужна папка `sounds/` рядом с исполняемым файлом/скриптом.
 
@@ -40,7 +40,7 @@ python generate_sounds.py
 
 | Файл | Описание |
 |---|---|
-| `main.py` | Основное приложение секвенсора |
+| `python_drum.py` | Основное приложение секвенсора |
 | `audio_effects.py` | Звуковые эффекты |
 | `generate_sounds.py` | Генерирует WAV-файлы в `sounds/` |
 | `sounds/` | Аудиосэмплы WAV |

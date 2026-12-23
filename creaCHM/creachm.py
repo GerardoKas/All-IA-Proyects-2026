@@ -531,7 +531,7 @@ class CreachmGUI:
         self.win_y = tk.StringVar(value="0")
         self.included = []
         self.excluded = []
-        self.app_dir = Path(os.environ.get("CREACHM_APP_DIR") or Path(__file__).resolve().parent)
+        self.app_dir = Path(os.environ.get("APP_DIR") or os.environ.get("CREACHM_APP_DIR") or Path(__file__).resolve().parent)
         self.config_path = self.app_dir / "config.json"
         self.loading = False
         self.stop_requested = False
@@ -994,12 +994,29 @@ class CreachmGUI:
 
 def _setup_logging():
     try:
-        app_dir = Path(os.environ.get("CREACHM_APP_DIR") or Path(__file__).resolve().parent)
+        app_dir = Path(os.environ.get("APP_DIR") or os.environ.get("CREACHM_APP_DIR") or Path(__file__).resolve().parent)
         app_dir.mkdir(parents=True, exist_ok=True)
         handler = logging.FileHandler(app_dir / "creachm.log", mode="w", encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
+
+        import atexit as _atexit_app
+        import sys as _sys_app
+
+        _APP_STATE = {"fatal": False}
+
+        def _excepthook_app(exc_type, exc, tb):
+            _APP_STATE["fatal"] = True
+            logger.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+        _sys_app.excepthook = _excepthook_app
+
+        def _log_shutdown():
+            modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+            logger.info("Aplicacion cerrada: %s", modo)
+
+        _atexit_app.register(_log_shutdown)
     except Exception:
         pass
 

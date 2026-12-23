@@ -13,7 +13,7 @@ import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import Image, ImageStat, ImageTk
+from PIL import Image, ImageFilter, ImageOps, ImageStat, ImageTk
 from PyPDF2 import PdfReader, PdfWriter
 from pdf2image import convert_from_bytes, convert_from_path
 
@@ -80,7 +80,7 @@ LOGGER = logging.getLogger("pdf_editor")
 
 def _get_app_dir():
     """Carpeta de la aplicación (junto al .exe)."""
-    env_dir = os.environ.get("PDFEDITOR_APP_DIR")
+    env_dir = os.environ.get("APP_DIR") or os.environ.get("PDFEDITOR_APP_DIR")
     if env_dir:
         return env_dir
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -103,7 +103,12 @@ def _setup_logging():
 
 
 async def _ocr_png_bytes(png_bytes):
-    """OCR de una imagen PNG en memoria con Windows.Media.Ocr. Devuelve el texto o ''."""
+    """OCR de una imagen PNG en memoria con Windows.Media.Ocr.
+
+    Devuelve {"text": str, "words": [{text,x,y,w,h}], "pw": px_w, "ph": px_h}
+    donde las coordenadas de las palabras están en píxeles de la imagen.
+    """
+    empty = {"text": "", "words": [], "pw": 0, "ph": 0}
     stream = InMemoryRandomAccessStream()
     try:
         writer = DataWriter(stream)
@@ -115,11 +120,29 @@ async def _ocr_png_bytes(png_bytes):
         bitmap = await decoder.get_software_bitmap_async()
         engine = OcrEngine.try_create_from_user_profile_languages()
         if engine is None:
-            return ""
+            return empty
         result = await engine.recognize_async(bitmap)
-        return result.text or ""
+        words = []
+        for line in result.lines:
+            for wd in line.words:
+                try:
+                    r = wd.bounding_rect
+                    # Tupla compacta: (texto, x, y, w, h) en píxeles
+                    words.append((
+                        wd.text or "",
+                        float(r.x), float(r.y),
+                        float(r.width), float(r.height),
+                    ))
+                except Exception:
+                    continue
+        try:
+            pw = int(bitmap.pixel_width)
+            ph = int(bitmap.pixel_height)
+        except Exception:
+            pw = ph = 0
+        return {"text": result.text or "", "words": words, "pw": pw, "ph": ph}
     except Exception:
-        return ""
+        return empty
     finally:
         try:
             stream.close()
@@ -127,13 +150,233 @@ async def _ocr_png_bytes(png_bytes):
             pass
 
 
-async def _ocr_jobs(jobs):
-    """OCR de una lista de (page_idx, png_bytes); devuelve {idx: texto}."""
+# Opciones de pre-procesado OCR (Ajustes de OCR en el menu Herramientas)
+OCR_SHARPEN_PRESETS = {
+    "off": None,
+    "suave": {"radius": 1.5, "percent": 120, "threshold": 2},
+    "medio": {"radius": 2.0, "percent": 150, "threshold": 3},
+    "fuerte": {"radius": 3.0, "percent": 200, "threshold": 4},
+}
+OCR_THRESHOLD_OPTIONS = ["otsu", "off", "100", "120", "140", "160", "180", "200"]
+OCR_PRESETS = {
+    "Rapido": {"dpi": 150, "gray": True, "contrast": 0, "sharpen": "off", "threshold": "otsu"},
+    "Medio": {"dpi": 200, "gray": True, "contrast": 1, "sharpen": "suave", "threshold": "otsu"},
+    "Lento": {"dpi": 300, "gray": True, "contrast": 1, "sharpen": "medio", "threshold": "otsu"},
+}
+OCR_DEFAULTS = dict(OCR_PRESETS["Medio"])
+
+
+def _otsu_threshold(gray):
+    """Umbral de Otsu sobre un histograma de 256 niveles (imagen 'L')."""
+    hist = gray.histogram()
+    total = sum(hist)
+    if total == 0:
+        return 128
+    sum_total = sum(i * c for i, c in enumerate(hist))
+    sum_b = 0.0
+    weight_b = 0
+    best_t, best_var = 128, -1.0
+    for t in range(256):
+        weight_b += hist[t]
+        if weight_b == 0:
+            continue
+        weight_f = total - weight_b
+        if weight_f == 0:
+            break
+        sum_b += t * hist[t]
+        mean_b = sum_b / weight_b
+        mean_f = (sum_total - sum_b) / weight_f
+        var_between = weight_b * weight_f * (mean_b - mean_f) ** 2
+        if var_between > best_var:
+            best_var = var_between
+            best_t = t
+    return best_t
+
+
+def _preprocess_for_ocr(png_bytes, opts=None):
+    """Pre-procesado de la imagen de página para mejorar el OCR según opts:
+
+    opts: {"gray": bool, "contrast": int (cutoff %), "sharpen": "off|suave|
+           medio|fuerte", "threshold": "otsu|off|<0-255>"}
+    Devuelve PNG; si algo falla, devuelve los bytes originales sin tocar.
+    """
+    opts = opts or OCR_DEFAULTS
+    try:
+        img = Image.open(io.BytesIO(png_bytes))
+        if opts.get("gray", True):
+            img = img.convert("L")
+        cutoff = int(opts.get("contrast", 0) or 0)
+        if cutoff > 0:
+            img = ImageOps.autocontrast(img, cutoff=cutoff)
+        sharpen = OCR_SHARPEN_PRESETS.get(str(opts.get("sharpen", "off")))
+        if sharpen:
+            img = img.filter(ImageFilter.UnsharpMask(**sharpen))
+        thr = opts.get("threshold", "otsu")
+        if str(thr) == "otsu":
+            threshold = _otsu_threshold(img.convert("L"))
+            img = img.convert("L").point(
+                lambda p: 0 if p < threshold else 255, mode="L"
+            )
+        elif str(thr) != "off":
+            try:
+                t = int(thr)
+                img = img.convert("L").point(
+                    lambda p: 0 if p < t else 255, mode="L"
+                )
+            except (TypeError, ValueError):
+                pass
+        out = io.BytesIO()
+        img.save(out, "PNG")
+        return out.getvalue()
+    except Exception as e:
+        LOGGER.error("Pre-procesado OCR fallo, se usa imagen original: %s", e)
+        return png_bytes
+
+
+async def _ocr_jobs(jobs, progress_cb=None):
+    """OCR de una lista de (page_idx, png_bytes); devuelve {idx: resultado}.
+
+    progress_cb(idx, hechas_en_lote, total_lote) se llama tras cada página.
+    """
     results = {}
-    for idx, png_bytes in jobs:
-        text = await _ocr_png_bytes(png_bytes)
-        results[idx] = text
+    total = len(jobs)
+    for n, (idx, png_bytes) in enumerate(jobs):
+        results[idx] = await _ocr_png_bytes(png_bytes)
+        if progress_cb is not None:
+            try:
+                progress_cb(idx, n + 1, total)
+            except Exception:
+                pass
     return results
+
+
+def _insert_invisible_text(page, text, fontsize=10.0):
+    """Inserta texto como capa OCR invisible (render_mode=3): extraíble pero no visible.
+
+    Devuelve el número de líneas insertadas. El texto se escribe línea a línea
+    desde arriba para que no se pierda aunque exceda la página.
+    """
+    if not text or not text.strip():
+        return 0
+    rect = page.rect
+    x = rect.x0 + 4
+    y = rect.y0 + 4
+    max_y = rect.y1 - 4
+    leading = fontsize * 1.25
+    inserted = 0
+
+    # Trocear líneas largas para que no se salgan del área visible
+    chunks = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        while len(line) > 110:
+            cut = line.rfind(" ", 0, 110)
+            if cut <= 0:
+                cut = 110
+            chunks.append(line[:cut].strip())
+            line = line[cut:].strip()
+        if line:
+            chunks.append(line)
+
+    for line in chunks:
+        if y + leading > max_y:
+            break
+        try:
+            page.insert_text(
+                (x, y), line, fontsize=fontsize, fontname="helv", render_mode=3
+            )
+            inserted += 1
+        except Exception:
+            pass
+        y += leading
+    return inserted
+
+
+def _insert_ocr_words(page, entry):
+    """Inserta el texto OCR palabra a palabra en su posición real (capa invisible).
+
+    entry: {"text":..., "words":[{text,x,y,w,h}], "pw":px_w, "ph":px_h}
+    Las coordenadas de words están en píxeles de la imagen renderizada;
+    se escalan a puntos PDF con page.rect / (pw, ph).
+    Devuelve el número de palabras insertadas.
+    """
+    words = entry.get("words") or []
+    pw, ph = entry.get("pw") or 0, entry.get("ph") or 0
+    if not words or not pw or not ph:
+        return _insert_invisible_text(page, entry.get("text", ""))
+
+    rect = page.rect
+    sx = rect.width / pw
+    sy = rect.height / ph
+    inserted = 0
+    for w in words:
+        # w = (texto, x, y, w, h) en píxeles de la imagen OCR
+        txt = (w[0] or "").strip() if isinstance(w, (tuple, list)) else ""
+        if not txt:
+            continue
+        try:
+            if isinstance(w, dict):  # compatibilidad con formato antiguo
+                x0, y0, ww, hh = w["x"], w["y"], w["w"], w["h"]
+            else:
+                _t, x0, y0, ww, hh = w
+            x = rect.x0 + x0 * sx
+            # baseline ~= parte inferior del bounding box de la palabra
+            y = rect.y0 + (y0 + hh * 0.8) * sy
+            fs = max(3.0, min(72.0, hh * sy))
+            page.insert_text(
+                (x, y), txt, fontsize=fs, fontname="helv", render_mode=3
+            )
+            inserted += 1
+        except Exception:
+            continue
+    return inserted
+
+
+def _embed_ocr_text(pdf_bytes, ocr_by_page, page_mapping):
+    """Devuelve pdf_bytes con el texto OCR insertado como capa invisible.
+
+    ocr_by_page: {indice_pagina_original: entry} donde entry es un dict
+    {"text","words","pw","ph"} o, como fallback, una cadena de texto.
+    page_mapping: {indice_pagina_original: indice_en_nuevo_pdf}
+    """
+    if not HAS_FITZ or not ocr_by_page or not page_mapping:
+        return pdf_bytes
+    doc = None
+    try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        pages_touched = 0
+        lines_inserted = 0
+        for orig_idx, entry in ocr_by_page.items():
+            new_idx = page_mapping.get(orig_idx)
+            if new_idx is None:
+                continue
+            if isinstance(entry, str):
+                entry = {"text": entry}
+            try:
+                page = doc.load_page(new_idx)
+                n = _insert_ocr_words(page, entry)
+                if n:
+                    pages_touched += 1
+                    lines_inserted += n
+            except Exception as e:
+                LOGGER.error("OCR página %s: %s", orig_idx, e)
+        if lines_inserted:
+            out = io.BytesIO()
+            doc.save(out, garbage=4, deflate=True)
+            LOGGER.info(
+                "Capa de texto OCR insertada: %s líneas en %s páginas",
+                lines_inserted, pages_touched,
+            )
+            return out.getvalue()
+    except Exception as e:
+        LOGGER.error("No se pudo insertar la capa de texto OCR", exc_info=True)
+    finally:
+        if doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
+    return pdf_bytes
 
 
 class _MenuItem:
@@ -232,8 +475,12 @@ class PDFEditor:
         self.create_thumbnails_button = None
         self.stop_thumbnails_button = None
         self.ocr_document_button = None
+        self.ocr_test_button = None
+        self._pending_ocr_save = None
         # Texto reconocido por OCR por página (solo páginas sin capa de texto)
         self._ocr_text_cache = {}
+        # Posiciones de palabras OCR por página (para capa de texto invisible)
+        self._ocr_words_cache = {}
         self.bookmarks_tree = None
 
         # Variables para carga de miniaturas en background
@@ -258,6 +505,7 @@ class PDFEditor:
         self.current_preview_page = None
         self._preview_pil = None
         self._preview_fit_id = None
+        self._preview_zoom = 1.0  # 1.0 = ajustar al lienzo
 
         # Preferencias persistidas en settings.json (carpeta de la app)
         self.settings = self._load_settings()
@@ -269,6 +517,10 @@ class PDFEditor:
         saved_geometry = self.settings.get("window_geometry")
         if isinstance(saved_geometry, str) and saved_geometry:
             self.root.geometry(saved_geometry)
+
+        self.ocr_preprocess_var = tk.BooleanVar(
+            value=bool(self.settings.get("ocr_preprocess", False))
+        )
 
         self.setup_ui()
 
@@ -317,6 +569,8 @@ class PDFEditor:
         self.settings["thumbnail_batch_size"] = self.thumbnail_batch_size
         if hasattr(self, "search_pages_var"):
             self.settings["search_pages_mode"] = bool(self.search_pages_var.get())
+        if hasattr(self, "ocr_preprocess_var"):
+            self.settings["ocr_preprocess"] = bool(self.ocr_preprocess_var.get())
         if hasattr(self, "page_range_var"):
             self.settings["page_range"] = self.page_range_var.get()
         if hasattr(self, "bookmark_search_var"):
@@ -327,6 +581,141 @@ class PDFEditor:
         except Exception as e:
             LOGGER.error("No se pudo guardar settings.json", exc_info=True)
             print(f"[ERROR] No se pudo guardar settings.json: {e}")
+
+    # ------------------------------------------------------------------
+    # Ajustes de OCR (pre-procesado de imagen)
+    # ------------------------------------------------------------------
+    def _ocr_config(self):
+        """Opciones de OCR desde settings.json (defaults = preset 'Medio')."""
+        cfg = dict(OCR_DEFAULTS)
+        saved = self.settings.get("ocr")
+        if isinstance(saved, dict):
+            for k in cfg:
+                if k in saved:
+                    cfg[k] = saved[k]
+        try:
+            cfg["dpi"] = int(cfg.get("dpi", 200))
+        except (TypeError, ValueError):
+            cfg["dpi"] = 200
+        try:
+            cfg["contrast"] = int(cfg.get("contrast", 1) or 0)
+        except (TypeError, ValueError):
+            cfg["contrast"] = 1
+        cfg["gray"] = bool(cfg.get("gray", True))
+        return cfg
+
+    def open_ocr_settings_dialog(self):
+        """Diálogo con las opciones de pre-procesado de imagen para OCR."""
+        cfg = self._ocr_config()
+
+        # Etiquetas amigables <-> valores internos
+        GRAY_OPTS = [("Sí", True), ("No", False)]
+        SHARPEN_OPTS = [("Desactivado", "off"), ("Suave", "suave"),
+                        ("Medio", "medio"), ("Fuerte", "fuerte")]
+        THRESH_OPTS = [("Automático (Otsu)", "otsu"), ("Desactivado", "off"),
+                       ("100", "100"), ("120", "120"), ("140", "140"),
+                       ("160", "160"), ("180", "180"), ("200", "200")]
+
+        def label_for(options, value):
+            for lab, val in options:
+                if val == value:
+                    return lab
+            return str(options[0][0])
+
+        win = tk.Toplevel(self.root)
+        win.title("Ajustes de OCR")
+        win.transient(self.root)
+        win.resizable(False, False)
+        win.grab_set()
+        frm = ttk.Frame(win, padding=14)
+        frm.pack(fill="both", expand=True)
+
+        ttk.Label(frm, text="Preset:", font=("", 10, "bold")).grid(
+            row=0, column=0, sticky="w", pady=(0, 8))
+        preset_names = list(OCR_PRESETS) + ["Personalizado"]
+        preset_var = tk.StringVar()
+
+        def current_cfg():
+            return {
+                "dpi": int(dpi_var.get()),
+                "gray": dict(GRAY_OPTS)[gray_var.get()],
+                "contrast": int(contrast_var.get()),
+                "sharpen": dict(SHARPEN_OPTS)[sharpen_var.get()],
+                "threshold": dict(THRESH_OPTS)[thr_var.get()],
+            }
+
+        def preset_for(c):
+            for name, p in OCR_PRESETS.items():
+                if all(c.get(k) == p[k] for k in p):
+                    return name
+            return "Personalizado"
+
+        def sync_preset():
+            preset_var.set(preset_for(current_cfg()))
+
+        def apply_preset(name):
+            if name not in OCR_PRESETS:
+                return
+            p = OCR_PRESETS[name]
+            dpi_var.set(str(p["dpi"]))
+            gray_var.set(label_for(GRAY_OPTS, p["gray"]))
+            contrast_var.set(str(p["contrast"]))
+            sharpen_var.set(label_for(SHARPEN_OPTS, p["sharpen"]))
+            thr_var.set(label_for(THRESH_OPTS, p["threshold"]))
+            preset_var.set(name)
+
+        preset_cb = ttk.Combobox(frm, textvariable=preset_var,
+                                 values=preset_names, state="readonly",
+                                 width=16)
+        preset_cb.grid(row=0, column=1, sticky="w", padx=8, pady=(0, 8))
+        preset_cb.bind("<<ComboboxSelected>>",
+                       lambda _e: apply_preset(preset_var.get()))
+
+        def add_row(row, text, var, options, width=16):
+            ttk.Label(frm, text=text).grid(row=row, column=0, sticky="w",
+                                           pady=4, padx=(0, 8))
+            cb = ttk.Combobox(frm, textvariable=var,
+                              values=[o[0] for o in options],
+                              state="readonly", width=width)
+            cb.grid(row=row, column=1, sticky="w", pady=4)
+            cb.bind("<<ComboboxSelected>>", lambda _e: sync_preset())
+            return cb
+
+        dpi_var = tk.StringVar(value=str(cfg["dpi"]))
+        gray_var = tk.StringVar(value=label_for(GRAY_OPTS, cfg["gray"]))
+        contrast_var = tk.StringVar(value=str(cfg["contrast"]))
+        sharpen_var = tk.StringVar(value=label_for(SHARPEN_OPTS, cfg["sharpen"]))
+        thr_var = tk.StringVar(value=label_for(THRESH_OPTS, cfg["threshold"]))
+
+        add_row(1, "Resolución (DPI):", dpi_var,
+                [(str(d), str(d)) for d in (150, 200, 300, 400)])
+        add_row(2, "Escala de grises:", gray_var, GRAY_OPTS)
+        add_row(3, "Autocontraste (%):", contrast_var,
+                [(str(c), str(c)) for c in (0, 1, 2)])
+        add_row(4, "Enfoque (unsharp):", sharpen_var, SHARPEN_OPTS)
+        add_row(5, "Umbral:", thr_var, THRESH_OPTS, width=20)
+
+        preset_var.set(preset_for(current_cfg()))
+
+        btns = ttk.Frame(frm)
+        btns.grid(row=6, column=0, columnspan=2, pady=(12, 0))
+
+        def accept():
+            try:
+                new_cfg = current_cfg()
+            except (ValueError, KeyError):
+                messagebox.showerror("Ajustes de OCR", "Valores no válidos.",
+                                     parent=win)
+                return
+            self.settings["ocr"] = new_cfg
+            self.settings["ocr_preset"] = preset_for(new_cfg)
+            self.save_settings()
+            LOGGER.info("Ajustes de OCR guardados: %s", new_cfg)
+            win.destroy()
+
+        ttk.Button(btns, text="Aceptar", command=accept).pack(side=tk.LEFT,
+                                                              padx=(0, 8))
+        ttk.Button(btns, text="Cancelar", command=win.destroy).pack(side=tk.LEFT)
 
     def open_settings_dialog(self):
         """Diálogo para editar las preferencias de la aplicación."""
@@ -647,6 +1036,21 @@ class PDFEditor:
             command=self.start_full_ocr,
             state="disabled",
         )
+        self.ocr_test_button = self._add_menu_command(
+            tools_menu,
+            label="OCR de las Tres Primeras Páginas (para que pruebes)",
+            command=lambda: self.start_full_ocr(limit=3, ask_save=False),
+            state="disabled",
+        )
+        tools_menu.add_separator()
+        tools_menu.add_checkbutton(
+            label="Preprocesar imagen para OCR (contraste + umbral)",
+            variable=self.ocr_preprocess_var,
+        )
+        tools_menu.add_command(
+            label="Ajustes de OCR...",
+            command=self.open_ocr_settings_dialog,
+        )
 
         prefs_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Preferencias", menu=prefs_menu)
@@ -745,6 +1149,18 @@ class PDFEditor:
         self.root.bind_all("<Button-4>", self._on_global_mousewheel)
         self.root.bind_all("<Button-5>", self._on_global_mousewheel)
 
+        # Zoom de la vista previa: Ctrl++ / Ctrl+- / Ctrl+0 (y teclado numérico)
+        for _seq, _factor in (
+            ("<Control-equal>", 1.25), ("<Control-plus>", 1.25),
+            ("<Control-KP_Add>", 1.25),
+            ("<Control-minus>", 0.8), ("<Control-KP_Subtract>", 0.8),
+        ):
+            self.root.bind_all(
+                _seq, lambda _e, f=_factor: self._preview_zoom_by(f)
+            )
+        self.root.bind_all("<Control-0>", lambda _e: self._preview_zoom_reset())
+        self.root.bind_all("<Control-KP_0>", lambda _e: self._preview_zoom_reset())
+
         # Scroll por teclado limitado al canvas de páginas (no bloquea Entry widgets)
         pages_canvas.bind("<Button-1>", lambda _e: pages_canvas.focus_set())
         for keysym in ("<Up>", "<Down>", "<Prior>", "<Next>", "<Home>", "<End>"):
@@ -776,6 +1192,8 @@ class PDFEditor:
         )
         self.preview_page_label = ttk.Label(preview_nav, text="Página - / -")
         self.preview_page_label.pack(side=tk.LEFT, expand=True)
+        self.preview_zoom_label = ttk.Label(preview_nav, text="100%")
+        self.preview_zoom_label.pack(side=tk.LEFT, padx=(8, 0))
         ttk.Label(preview_nav, text="Ir a:").pack(side=tk.RIGHT, padx=(4, 2))
         self.preview_jump_entry = ttk.Entry(preview_nav, width=5)
         self.preview_jump_entry.pack(side=tk.RIGHT)
@@ -815,6 +1233,7 @@ class PDFEditor:
         """Aplicar el icono de la ventana (barra de título y barra de tareas)."""
         script_dir = os.path.dirname(os.path.abspath(__file__))
         candidates = [
+            os.environ.get("APP_DIR"),
             os.environ.get("PDFEDITOR_APP_DIR"),
             script_dir,
             os.path.dirname(script_dir),
@@ -1084,7 +1503,7 @@ class PDFEditor:
         hint.bind("<Button-1>", click_cmd)
 
         # Si la miniatura ya fue generada, re-montarla en la fila nueva
-        photo = self.page_images.get(i)
+        photo = self._get_page_photo(i)
         if photo is not None:
             hint.place_forget()
             img_label = tk.Label(thumb_box, image=photo, bg="#F5F5F5", bd=0)
@@ -1194,10 +1613,41 @@ class PDFEditor:
         except tk.TclError:
             self._auto_thumb_pending_id = None
 
+    @staticmethod
+    def _thumb_to_jpeg(img):
+        """Convertir una miniatura PIL a JPEG bytes (cache compacta ~10x menos RAM)."""
+        import io
+        try:
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=80, optimize=True)
+            return buf.getvalue()
+        except Exception:
+            return None
+
+    def _get_page_photo(self, page_idx):
+        """Crear un PhotoImage desde la miniatura JPEG cacheada (None si no hay)."""
+        data = self.page_images.get(page_idx)
+        if data is None:
+            return None
+        try:
+            import io
+            img = Image.open(io.BytesIO(data)).convert("RGB")
+            return ImageTk.PhotoImage(img)
+        except Exception:
+            return None
+
     def _mount_page_thumbnail(self, page_idx, img):
-        """Registrar y colocar una PIL.Image como miniatura (si la fila existe)."""
-        photo = ImageTk.PhotoImage(img)
-        self.page_images[page_idx] = photo
+        """Registrar miniatura compacta (JPEG) y colocar PhotoImage (si la fila existe)."""
+        jpeg = self._thumb_to_jpeg(img)
+        if jpeg is None:
+            return
+        self.page_images[page_idx] = jpeg
+        try:
+            photo = ImageTk.PhotoImage(img)
+        except Exception:
+            return
         box = self.page_thumb_boxes.get(page_idx)
         if box is None or not box.winfo_exists():
             return
@@ -1229,6 +1679,7 @@ class PDFEditor:
         self.page_thumb_hints.clear()
         self.page_entries = []
         self._ocr_text_cache.clear()
+        self._ocr_words_cache.clear()
         self._total_row_height = 0
         self._last_yview = None
 
@@ -1274,10 +1725,12 @@ class PDFEditor:
             self.stop_thumbnails_button.config(
                 state="normal" if self.loading_thumbnails else "disabled"
             )
-        if self.ocr_document_button is not None:
+        ocr_buttons = [b for b in (self.ocr_document_button, getattr(self, "ocr_test_button", None)) if b is not None]
+        if ocr_buttons:
             ocr_busy = self._pdf_task_queue is not None
             state = "normal" if (self.pdf_reader and HAS_OCR and not ocr_busy) else "disabled"
-            self.ocr_document_button.config(state=state)
+            for b in ocr_buttons:
+                b.config(state=state)
 
     def generate_thumbnails(self):
         """Iniciar manualmente la generación de miniaturas pendientes."""
@@ -1873,8 +2326,12 @@ class PDFEditor:
         except Exception as e:
             self.status_bar.config(text=f"Error buscando bookmarks: {e}")
 
-    def start_full_ocr(self):
-        """OCR de todas las páginas sin capa de texto; guarda el texto en _ocr_text_cache."""
+    def start_full_ocr(self, limit=None, ask_save=True):
+        """OCR de páginas sin capa de texto; guarda el texto en _ocr_text_cache.
+
+        limit: procesa como máximo las N primeras páginas (prueba rápida).
+        ask_save: preguntar si guardar el PDF automáticamente al terminar.
+        """
         if not HAS_OCR:
             messagebox.showinfo(
                 "OCR no disponible",
@@ -1887,9 +2344,36 @@ class PDFEditor:
         if not self.pdf_data:
             return
 
+        # Ofrecer guardar el PDF nada mas terminar el OCR: son dos procesos
+        # largos y encadenarlos ahorra una espera manual. En la prueba de 3
+        # paginas no se pregunta.
+        self._pending_ocr_save = None
+        if ask_save and messagebox.askyesno(
+            "OCR y guardado",
+            "¿Deseas guardar el PDF al terminar el OCR?\n\n"
+            "Así te liberas de tener que esperar para guardar, que son dos "
+            "procesos largos.\n\nAhora te pregunto el nombre de archivo de destino.",
+        ):
+            destino = filedialog.asksaveasfilename(
+                title="Guardar PDF tras el OCR",
+                defaultextension=".pdf",
+                filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
+                initialfile=self._default_output_name(for_ocr=True),
+            )
+            if destino:
+                self._pending_ocr_save = destino
+                LOGGER.info("Guardado automatico tras OCR: %s", destino)
+            else:
+                LOGGER.info("Guardado tras OCR cancelado por el usuario")
+
         pdf_data = self.pdf_data
+        ocr_cfg = self._ocr_config()
+        preprocess = bool(self.ocr_preprocess_var.get())
+        if preprocess:
+            LOGGER.info("OCR con pre-procesado de imagen activado: %s", ocr_cfg)
         total_pages = len(self.pdf_reader.pages)
-        LOGGER.info("OCR completo iniciado: %s páginas", total_pages)
+        scan_pages = min(total_pages, limit) if limit else total_pages
+        LOGGER.info("OCR completo iniciado: %s páginas (escaneando %s)", total_pages, scan_pages)
 
         def work(q):
             local_doc = None
@@ -1897,7 +2381,7 @@ class PDFEditor:
                 local_doc = fitz.open(stream=pdf_data, filetype="pdf")
                 jobs = []
                 last_pct = -1
-                for page_idx in range(total_pages):
+                for page_idx in range(scan_pages):
                     try:
                         page = local_doc.load_page(page_idx)
                         page_text = page.get_text()
@@ -1906,39 +2390,58 @@ class PDFEditor:
                         page = None
                     if not page_text.strip() and page is not None:
                         try:
-                            jobs.append((page_idx, page.get_pixmap(dpi=200).tobytes("png")))
+                            png = page.get_pixmap(dpi=ocr_cfg["dpi"]).tobytes("png")
+                            if preprocess:
+                                png = _preprocess_for_ocr(png, ocr_cfg)
+                            jobs.append((page_idx, png))
                         except Exception:
                             pass
-                    pct = int((page_idx + 1) / max(total_pages, 1) * 50)
+                    pct = int((page_idx + 1) / max(scan_pages, 1) * 50)
                     if pct != last_pct:
                         last_pct = pct
                         q.put(
                             (
                                 "progress",
                                 pct,
-                                f"OCR del documento... {page_idx + 1}/{total_pages} (texto)",
+                                f"OCR del documento... {page_idx + 1}/{scan_pages} (texto)",
                             )
                         )
 
                 cache = {}
                 done = 0
                 chunk_size = 10
+                total_jobs = max(len(jobs), 1)
+
+                def _ocr_progress(idx, hechas, _total):
+                    """Informar la página exacta que se está reconociendo."""
+                    overall = done + hechas
+                    pct = 50 + int(overall / total_jobs * 50)
+                    q.put(
+                        (
+                            "progress",
+                            pct,
+                            f"OCR página {idx + 1}/{scan_pages} "
+                            f"({overall}/{len(jobs)} páginas-imagen)",
+                        )
+                    )
+
                 for start in range(0, len(jobs), chunk_size):
                     chunk = jobs[start : start + chunk_size]
                     try:
-                        results = asyncio.run(_ocr_jobs(chunk))
+                        results = asyncio.run(_ocr_jobs(chunk, _ocr_progress))
                     except Exception as e:
                         LOGGER.error("Error en lote OCR %s-%s", start, start + len(chunk), exc_info=True)
                         results = {}
-                    for idx, text in results.items():
-                        if text and text.strip():
-                            cache[idx] = text
+                    for idx, res in results.items():
+                        if isinstance(res, dict) and (res.get("text") or "").strip():
+                            cache[idx] = res
                     done += len(chunk)
                     q.put(
                         (
                             "progress",
-                            50 + int(done / max(len(jobs), 1) * 50),
-                            f"OCR del documento... {done}/{len(jobs)} páginas-imagen",
+                            50 + int(done / total_jobs * 50),
+                            f"OCR página {chunk[-1][0] + 1}/{scan_pages} "
+                            f"({done}/{len(jobs)} páginas-imagen)",
                         )
                     )
                 q.put(("done", cache))
@@ -1958,13 +2461,30 @@ class PDFEditor:
         )
 
     def _finish_full_ocr(self, cache):
-        """Aplicar el resultado del OCR completo: actualizar caché y estado."""
-        self._ocr_text_cache.update(cache)
+        """Aplicar el resultado del OCR completo: actualizar cachés y estado."""
+        texts = {}
+        words = {}
+        for idx, res in cache.items():
+            if isinstance(res, dict):
+                texts[idx] = res.get("text", "")
+                words[idx] = res
+            else:
+                texts[idx] = res
+        self._ocr_text_cache.update(texts)
+        self._ocr_words_cache.update(words)
         self.update_status()
         LOGGER.info("OCR del documento completado: %s páginas reconocidas", len(cache))
         self.status_bar.config(
-            text=f"OCR completado: {len(cache)} páginas-imagen reconocidas"
+            text=f"OCR completado: {len(cache)} páginas-imagen reconocidas "
+                 f"(usa Guardar PDF para incrustar el texto)"
         )
+        # Si el usuario pidio guardar al terminar el OCR, encadenar el guardado
+        pendiente = getattr(self, "_pending_ocr_save", None)
+        self._pending_ocr_save = None
+        if pendiente:
+            LOGGER.info("Iniciando guardado automatico tras OCR: %s", pendiente)
+            self.status_bar.config(text="OCR completado — guardando PDF...")
+            self._save_pdf_to(pendiente)
 
     def _search_and_mark_pages_text(self, search_text):
         """Marcar solo las páginas cuyo texto contiene search_text (sin tocar bookmarks).
@@ -2042,8 +2562,9 @@ class PDFEditor:
                     except Exception as e:
                         LOGGER.error("Error en OCR de páginas", exc_info=True)
                         ocr_results = {}
-                    for idx, text in ocr_results.items():
-                        if " ".join((text or "").split()).lower() == search_norm:
+                    for idx, res in ocr_results.items():
+                        text = res.get("text", "") if isinstance(res, dict) else (res or "")
+                        if " ".join(text.split()).lower() == search_norm:
                             matched.append(idx)
                 matched.sort()
                 q.put(("done", matched))
@@ -2584,6 +3105,16 @@ class PDFEditor:
         bookmarks_list = list(self.bookmarks)
         removed_pages = len(pages_snapshot)
         removed_bookmarks = len(bookmarks_snapshot)
+        words_cache = getattr(self, "_ocr_words_cache", {}) or {}
+        ocr_snapshot = {}
+        for i, t in (getattr(self, "_ocr_text_cache", {}) or {}).items():
+            ocr_snapshot[i] = words_cache.get(i) or {"text": t}
+        total_pages_snapshot = len(pdf_reader_snapshot.pages)
+        kept_indices = [i for i in range(total_pages_snapshot) if i not in pages_snapshot]
+        page_mapping = {orig: new for new, orig in enumerate(kept_indices)}
+        new_ocr_cache = {
+            page_mapping[i]: entry for i, entry in ocr_snapshot.items() if i in page_mapping
+        }
 
         def work(q):
             q.put(("progress", 10, "Construyendo nuevo PDF..."))
@@ -2594,24 +3125,38 @@ class PDFEditor:
                 bookmarks_to_delete=bookmarks_snapshot,
                 bookmarks=bookmarks_list,
             )
-            q.put(("progress", 95, "Escribiendo PDF..."))
+            q.put(("progress", 90, "Escribiendo PDF..."))
             stream = io.BytesIO()
             writer.write(stream)
-            q.put(("done", stream.getvalue()))
+            pdf_bytes = stream.getvalue()
+            writer = None
+            if ocr_snapshot:
+                q.put(("progress", 95, "Insertando texto OCR..."))
+                pdf_bytes = _embed_ocr_text(pdf_bytes, ocr_snapshot, page_mapping)
+            q.put(("done", (pdf_bytes, new_ocr_cache)))
 
         self._run_pdf_task(
             "Quitando elementos seleccionados...",
             work,
-            lambda data: self._finish_remove_selected(
-                data, removed_pages, removed_bookmarks
+            lambda payload: self._finish_remove_selected(
+                payload[0], removed_pages, removed_bookmarks, payload[1]
             ),
         )
 
-    def _finish_remove_selected(self, pdf_data, removed_pages, removed_bookmarks):
+    def _finish_remove_selected(self, pdf_data, removed_pages, removed_bookmarks,
+                                new_ocr_cache=None):
         try:
             self.pdf_data = pdf_data
             self.pdf_reader = PdfReader(io.BytesIO(self.pdf_data))
             self._close_fitz_doc()
+            if new_ocr_cache is not None:
+                self._ocr_text_cache = {
+                    i: (e.get("text", "") if isinstance(e, dict) else e)
+                    for i, e in new_ocr_cache.items()
+                }
+                self._ocr_words_cache = {
+                    i: e for i, e in new_ocr_cache.items() if isinstance(e, dict)
+                }
 
             self.pages_to_delete.clear()
             self.bookmarks_to_delete.clear()
@@ -2641,29 +3186,65 @@ class PDFEditor:
             messagebox.showerror("Error", f"No se pudo quitar los elementos: {e}")
             self.status_bar.config(text="Error al quitar elementos")
 
+    def _default_output_name(self, for_ocr=False):
+        """Nombre propuesto al guardar: <nombre>[-ocr][-modificado].pdf.
+
+        -ocr: hay (o habrá) texto OCR que incrustar.
+        -modificado: además se eliminan páginas o bookmarks.
+        """
+        base = os.path.splitext(
+            os.path.basename(self.pdf_path or "documento.pdf")
+        )[0]
+        has_ocr = bool(getattr(self, "_ocr_text_cache", None)) or for_ocr
+        modified = bool(self.pages_to_delete or self.bookmarks_to_delete)
+        suffix = ("-ocr" if has_ocr else "") + ("-modificado" if modified else "")
+        if not suffix:
+            suffix = "-modificado"
+        return f"{base}{suffix}.pdf"
+
     def save_pdf(self):
-        """Guardar una copia del PDF sin las páginas ni bookmarks seleccionados."""
+        """Guardar una copia del PDF sin las páginas ni bookmarks seleccionados.
+        Si hay texto OCR en caché, se incrusta como capa de texto invisible."""
         if not self.pdf_path or not self.pdf_reader:
             messagebox.showwarning("Advertencia", "No hay PDF cargado")
             return
 
-        if not self.pages_to_delete and not self.bookmarks_to_delete:
-            messagebox.showinfo("Información", "No hay páginas o bookmarks seleccionados para eliminar")
+        has_ocr = bool(getattr(self, "_ocr_text_cache", None))
+        if not self.pages_to_delete and not self.bookmarks_to_delete and not has_ocr:
+            messagebox.showinfo(
+                "Información",
+                "No hay páginas o bookmarks seleccionados para eliminar "
+                "ni texto OCR pendiente de guardar.",
+            )
             return
 
         save_path = filedialog.asksaveasfilename(
             title="Guardar PDF modificado",
             defaultextension=".pdf",
             filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"modificado_{os.path.basename(self.pdf_path)}",
+            initialfile=self._default_output_name(),
         )
         if not save_path:
             return
+        self._save_pdf_to(save_path)
 
+    def _save_pdf_to(self, save_path):
+        """Guardar el PDF (sin paginas/bookmarks seleccionados y con la capa
+        OCR en cache) en save_path, sin pedir confirmacion."""
+        if not self.pdf_path or not self.pdf_reader:
+            return
         pdf_reader_snapshot = self.pdf_reader
         pages_snapshot = set(self.pages_to_delete)
         bookmarks_snapshot = set(self.bookmarks_to_delete)
         bookmarks_list = list(self.bookmarks)
+        words_cache = getattr(self, "_ocr_words_cache", {}) or {}
+        ocr_snapshot = {}
+        for i, t in (getattr(self, "_ocr_text_cache", {}) or {}).items():
+            ocr_snapshot[i] = words_cache.get(i) or {"text": t}
+        total_pages_snapshot = len(pdf_reader_snapshot.pages)
+        # Mapa pagina original -> indice en el PDF resultante
+        kept_indices = [i for i in range(total_pages_snapshot) if i not in pages_snapshot]
+        page_mapping = {orig: new for new, orig in enumerate(kept_indices)}
 
         def work(q):
             q.put(("progress", 10, "Construyendo nuevo PDF..."))
@@ -2674,9 +3255,16 @@ class PDFEditor:
                 bookmarks_to_delete=bookmarks_snapshot,
                 bookmarks=bookmarks_list,
             )
-            q.put(("progress", 95, "Escribiendo PDF..."))
+            q.put(("progress", 90, "Escribiendo PDF..."))
+            stream = io.BytesIO()
+            writer.write(stream)
+            pdf_bytes = stream.getvalue()
+            writer = None
+            if ocr_snapshot:
+                q.put(("progress", 95, "Insertando texto OCR..."))
+                pdf_bytes = _embed_ocr_text(pdf_bytes, ocr_snapshot, page_mapping)
             with open(save_path, "wb") as output_file:
-                writer.write(output_file)
+                output_file.write(pdf_bytes)
             q.put(("done", save_path))
 
         self._run_pdf_task(
@@ -2800,7 +3388,7 @@ class PDFEditor:
             margin = max(8, min(canvas_width, canvas_height) // 25)
             avail_w = max(1, canvas_width - 2 * margin)
             avail_h = max(1, canvas_height - 2 * margin)
-            scale = min(avail_w / img.width, avail_h / img.height)
+            scale = min(avail_w / img.width, avail_h / img.height) * self._preview_zoom
             new_w = max(1, int(img.width * scale))
             new_h = max(1, int(img.height * scale))
             fitted = (
@@ -2809,6 +3397,17 @@ class PDFEditor:
             photo = ImageTk.PhotoImage(fitted)
             x = margin + (avail_w - new_w) // 2
             y = margin + (avail_h - new_h) // 2
+            # Zona desplazable: viewport + desbordamiento de la imagen ampliada
+            try:
+                canvas.configure(
+                    scrollregion=(
+                        min(0, x), min(0, y),
+                        max(canvas_width, x + new_w),
+                        max(canvas_height, y + new_h),
+                    )
+                )
+            except Exception:
+                pass
             canvas.create_rectangle(
                 x - 1, y - 1, x + new_w, y + new_h,
                 outline="#666666", width=1,
@@ -2888,9 +3487,40 @@ class PDFEditor:
             )
             self.status_bar.config(text="Error al cargar vista previa")
 
+    def _preview_zoom_by(self, factor):
+        """Acercar/alejar la vista previa (factor multiplicativo)."""
+        if self._preview_pil is None:
+            return
+        self._preview_zoom = max(0.25, min(8.0, self._preview_zoom * factor))
+        self._fit_preview_canvas()
+        self._update_zoom_label()
+
+    def _preview_zoom_reset(self):
+        """Restaurar zoom 100% (ajustar al lienzo)."""
+        if self._preview_pil is None:
+            return
+        self._preview_zoom = 1.0
+        self._fit_preview_canvas()
+        self._update_zoom_label()
+
+    def _update_zoom_label(self):
+        label = getattr(self, "preview_zoom_label", None)
+        if label is not None:
+            try:
+                label.config(text=f"{int(round(self._preview_zoom * 100))}%")
+            except Exception:
+                pass
+
     def _on_mousewheel_preview(self, event):
         if not self.pdf_reader:
             return
+        # Con zoom aplicado, la rueda desplaza la vista en lugar de cambiar de página
+        if self._preview_pil is not None and abs(self._preview_zoom - 1.0) > 1e-6:
+            delta = getattr(event, "delta", 0) or 0
+            num = getattr(event, "num", 0) or 0
+            up = delta > 0 or num == 4
+            self.preview_canvas.yview_scroll(-1 if up else 1, "units")
+            return "break"
         if event.delta > 0 or event.num == 4:
             self._preview_step(-1)
         else:
@@ -3005,6 +3635,27 @@ class PDFEditor:
 def main():
     _setup_logging()
     LOGGER.info("Aplicación iniciada")
+    import atexit as _atexit_app
+    import sys as _sys_app
+    
+    _APP_STATE = {"fatal": False}
+    
+    
+    def _excepthook_app(exc_type, exc, tb):
+        _APP_STATE["fatal"] = True
+        LOGGER.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+    
+    
+    _sys_app.excepthook = _excepthook_app
+    
+    
+    def _log_shutdown_app():
+        modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+        LOGGER.info(f"Aplicacion cerrada: {modo}")
+    
+    
+    _atexit_app.register(_log_shutdown_app)
+
     set_app_user_model_id()
     root = TkinterDnD.Tk() if HAS_DND else tk.Tk()
     app = PDFEditor(root)

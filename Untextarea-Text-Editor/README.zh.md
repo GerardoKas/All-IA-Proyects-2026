@@ -33,12 +33,12 @@ pip install -r requirements.txt
 
 ### 运行应用程序
 ```bash
-python main.py
+python untextarea.py
 ```
 
 ### 打开特定文件
 ```bash
-python main.py archivo.txt
+python untextarea.py archivo.txt
 ```
 
 ## 拖放功能

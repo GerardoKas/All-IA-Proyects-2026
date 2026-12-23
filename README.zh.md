@@ -17,7 +17,7 @@
 | [Lector-Archivos-Json](Lector-Archivos-Json/) | 支持拖放的 JSON 查看器 | `VisorJson.exe` |
 | [Lector-csv](Lector-csv/) | 带可排序表格和总计的 CSV 查看器 | `LectorCSV.exe` |
 | [Lector-Hexadecimal](Lector-Hexadecimal/) | 十六进制文件查看器 | `VisorHexadecimal.exe` |
-| [markdown_viewer](markdown_viewer/) | 带预览的 Markdown 查看器 | `MarkdownViewer.exe` |
+| [Lector-MarkDown](Lector-MarkDown/) | 带预览的 Markdown 查看器 | `Lector-MarkDown.exe` |
 
 ## 文件与实用工具
 

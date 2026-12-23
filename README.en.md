@@ -17,7 +17,7 @@ Each project has its own `README.md`, `requirements.txt`, `instalar-dependencias
 | [Lector-Archivos-Json](Lector-Archivos-Json/) | JSON viewer with drag & drop | `VisorJson.exe` |
 | [Lector-csv](Lector-csv/) | CSV viewer with sortable table and totals | `LectorCSV.exe` |
 | [Lector-Hexadecimal](Lector-Hexadecimal/) | Hexadecimal file viewer | `VisorHexadecimal.exe` |
-| [markdown_viewer](markdown_viewer/) | Markdown viewer with preview | `MarkdownViewer.exe` |
+| [Lector-MarkDown](Lector-MarkDown/) | Markdown viewer with preview | `Lector-MarkDown.exe` |
 
 ## Files and utilities
 

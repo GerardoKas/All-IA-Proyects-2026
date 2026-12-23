@@ -21,7 +21,7 @@ instalar-dependencias.bat
 ## Использование
 
 - Исполняемый файл: `CHMtoPDF.exe`
-- Скрипт: `python gui.py`
+- Скрипт: `python convertir_chm_a_pdf.py`
 - CLI: `python chm2pdf.py entrada.chm salida.pdf`
 
 В GUI выберите `.chm`, путь вывода и при необходимости включите конвертацию акцентов в HTML-сущности для лучшей совместимости.
@@ -30,7 +30,7 @@ instalar-dependencias.bat
 
 | Файл | Описание |
 |---|---|
-| `gui.py` | Графический интерфейс tkinter |
+| `convertir_chm_a_pdf.py` | Графический интерфейс tkinter |
 | `chm2pdf.py` | Извлечение CHM, разбор индекса и генерация PDF |
 | `CHMtoPDF.exe` | Исполняемый файл-лаунчер со встроенным скриптом |
 | `App.ico` | Иконка приложения |

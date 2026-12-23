@@ -17,7 +17,7 @@
 | [Lector-Archivos-Json](Lector-Archivos-Json/) | Просмотрщик JSON с drag & drop | `VisorJson.exe` |
 | [Lector-csv](Lector-csv/) | Просмотрщик CSV с сортируемой таблицей и итогами | `LectorCSV.exe` |
 | [Lector-Hexadecimal](Lector-Hexadecimal/) | Шестнадцатеричный просмотрщик файлов | `VisorHexadecimal.exe` |
-| [markdown_viewer](markdown_viewer/) | Просмотрщик Markdown с предварительным просмотром | `MarkdownViewer.exe` |
+| [Lector-MarkDown](Lector-MarkDown/) | Просмотрщик Markdown с предварительным просмотром | `Lector-MarkDown.exe` |
 
 ## Файлы и утилиты
 

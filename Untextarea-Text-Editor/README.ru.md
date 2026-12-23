@@ -33,12 +33,12 @@ pip install -r requirements.txt
 
 ### Запуск приложения
 ```bash
-python main.py
+python untextarea.py
 ```
 
 ### Открыть конкретный файл
 ```bash
-python main.py archivo.txt
+python untextarea.py archivo.txt
 ```
 
 ## Функции перетаскивания

@@ -5,6 +5,7 @@ GUI tkinter que usa ffmpeg para recodificar (H.264/HEVC/AV1) o copiar streams.
 """
 
 import json
+import logging
 import os
 import queue
 import re
@@ -28,7 +29,8 @@ except Exception:
     DND_FILES = None
 
 # Carpeta de la app: junto al .py, o la del .exe si el launcher pasa COMPRESOR_APP_DIR
-APP_DIR = Path(os.environ.get("COMPRESOR_APP_DIR", Path(__file__).resolve().parent))
+APP_DIR = Path(os.environ.get("APP_DIR") or os.environ.get("COMPRESOR_APP_DIR")
+               or Path(__file__).resolve().parent)
 LOG_FILE = APP_DIR / "compresor-de-video.log"
 SETTINGS_FILE = APP_DIR / "settings.json"
 CONFIG_FILE = APP_DIR / "config.json"   # legado: solo se usa una vez para migrar
@@ -56,17 +58,21 @@ VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", "
 
 # ---------------------------------------------------------------- logging
 
-_log_lock = threading.Lock()
+# El log se reinicia (modo escritura) en cada apertura de la app
+logging.basicConfig(
+    filename=str(LOG_FILE),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
 
 
 def log_error(msg: str) -> None:
-    with _log_lock:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
+    logging.error(msg)
 
 
 def log_info(msg: str) -> None:
-    log_error(msg)  # mismo formato y archivo
+    logging.info(msg)
 
 
 # ---------------------------------------------------------------- config
@@ -1473,7 +1479,6 @@ class App(BaseTk):
 
 def main():
     import sys
-    import traceback
 
     # AppUserModelID propio: sin el, Windows agrupa la ventana bajo "python"
     # y muestra el icono generico en la taskbar en vez del de la app.
@@ -1485,17 +1490,21 @@ def main():
     except Exception:
         pass
 
+    _APP_STATE = {"fatal": False}
+
     def _excepthook(exc_type, exc, tb):
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] CRASH no controlado:\n")
-            f.writelines(traceback.format_exception(exc_type, exc, tb))
+        _APP_STATE["fatal"] = True
+        logging.error("CRASH no controlado", exc_info=(exc_type, exc, tb))
     sys.excepthook = _excepthook
 
-    # El log se vacia (trunca) al iniciar la app
-    try:
-        LOG_FILE.write_text("", encoding="utf-8")
-    except Exception:
-        pass
+    import atexit as _atexit_app
+
+    def _log_shutdown():
+        modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+        log_info(f"Aplicacion cerrada: {modo}")
+
+    _atexit_app.register(_log_shutdown)
+
     # La lista de comparacion siempre empieza vacia en cada apertura
     try:
         RESULTS_FILE.write_text("[]", encoding="utf-8")

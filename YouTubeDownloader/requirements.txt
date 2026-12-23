@@ -1,1 +1,3 @@
 yt-dlp==2026.12.06
+tkinterdnd2>=0.3.0
+curl_cffi>=0.7

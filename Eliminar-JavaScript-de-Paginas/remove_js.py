@@ -9,9 +9,41 @@ Uso:
 """
 
 import argparse
+import logging
+import os
 import re
 import sys
 from pathlib import Path
+
+APP_DIR = Path(os.environ.get("APP_DIR", Path(__file__).resolve().parent))
+logging.basicConfig(
+    filename=str(APP_DIR / "remove_js.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 # Bloques <script>...</script> (con contenido o vacios, con src externo, etc.)
 RE_SCRIPT_BLOQUE = re.compile(r"<script\b[^>]*>.*?</script\s*>", re.IGNORECASE | re.DOTALL)
@@ -93,10 +125,15 @@ def main():
 
     if not archivos:
         print("No se encontraron archivos .html/.htm para procesar.")
+        logging.warning("No se encontraron archivos para procesar")
         sys.exit(1)
 
+    logging.info("Eliminacion de JS iniciada: %s archivos, in_place=%s",
+                 len(archivos), args.in_place)
     ok = sum(procesar_archivo(p, args.in_place) for p in archivos)
     print(f"\n{ok}/{len(archivos)} archivos procesados correctamente.")
+    logging.info("Eliminacion de JS finalizada: %s/%s archivos correctos",
+                 ok, len(archivos))
     sys.exit(0 if ok == len(archivos) else 1)
 
 

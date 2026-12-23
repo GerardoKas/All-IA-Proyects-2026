@@ -13,7 +13,7 @@ try:
 except ImportError:
     DnDTk = DND_FILES = COPY = None
 
-APP_DIR = os.environ.get("FILERENAMER_APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.environ.get("APP_DIR") or os.environ.get("FILERENAMER_APP_DIR") or os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(APP_DIR, "presets.json")
 RECENT_FOLDERS_FILE = os.path.join(APP_DIR, "recent_folders.json")
 LOG_FILE = os.path.join(APP_DIR, "FileRenamer.log")
@@ -28,11 +28,22 @@ try:
         format="%(asctime)s %(levelname)s %(message)s",
     )
 
+    _APP_STATE = {"fatal": False}
+
     def _excepthook(exc_type, exc_value, exc_tb):
+        _APP_STATE["fatal"] = True
         logging.error("Uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
 
     sys.excepthook = _excepthook
     logging.info("Aplicacion iniciada")
+
+    import atexit as _atexit_app
+
+    def _log_shutdown():
+        modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+        logging.info("Aplicacion cerrada: %s", modo)
+
+    _atexit_app.register(_log_shutdown)
 except OSError:
     pass
 
@@ -95,6 +106,10 @@ class FileRenamerApp:
         self._build_rename_options()
         self._build_action_bar()
         self._build_preview()
+        self.status_var = tk.StringVar(value="Listo")
+        status_bar = ttk.Label(self.root, textvariable=self.status_var,
+                               relief=tk.SUNKEN, anchor=tk.W)
+        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
         self._setup_dnd()
 
     def _build_folder_bar(self):
@@ -288,6 +303,8 @@ class FileRenamerApp:
 
         self.all_files = files
         self._populate_file_list()
+        self.status_var.set(f"{len(self.all_files)} archivos cargados")
+        logging.info("Archivos cargados de %s: %s", folder, len(files))
 
     def _matches_filter(self, item, pattern):
         name = os.path.basename(item)
@@ -543,15 +560,25 @@ class FileRenamerApp:
 
         folder = self.folder_path.get().strip()
         errors = []
+        logging.info("Renombrado iniciado: %s archivos en %s", len(selected), folder)
+        self.status_var.set(f"Renombrando {len(selected)} archivos...")
+        self.root.update_idletasks()
         for i, file in enumerate(selected):
             try:
                 os.rename(
                     os.path.join(folder, file),
                     os.path.join(folder, self.generate_new_name(file, i)),
                 )
+                self.status_var.set(f"Renombrando {i + 1}/{len(selected)}: {file}")
+                self.root.update_idletasks()
             except OSError as e:
                 errors.append(f"Error renaming {file}: {e}")
+                logging.error("Error renombrando %s: %s", file, e)
 
+        logging.info("Renombrado finalizado: %s archivos, %s errores", len(selected), len(errors))
+        self.status_var.set(
+            f"Renombrado completado: {len(selected) - len(errors)}/{len(selected)} archivos"
+        )
         if errors:
             messagebox.showerror("Errors", "\n".join(errors))
         else:

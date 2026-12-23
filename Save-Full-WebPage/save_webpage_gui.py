@@ -6,6 +6,7 @@ Uso:
 """
 
 import json
+import logging
 import os
 import re
 import sys
@@ -17,6 +18,37 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from save_webpage import save_page
 
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "save_webpage.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 def app_dir() -> str:
     """Carpeta del ejecutable (si esta congelado) o del script."""
@@ -178,6 +210,7 @@ class App(TkinterDnD.Tk):
         self.out_var.set(out)
         self.status.config(text="Descargando...", foreground="gray")
         self.progress.start(10)
+        logging.info("Descarga iniciada: %s -> %s", url, out)
         suffix = self.suffix_var.get().strip().strip("\"'")
         threading.Thread(
             target=self._download,
@@ -191,12 +224,14 @@ class App(TkinterDnD.Tk):
             msg = f"Guardado en {os.path.abspath(actual)}"
             self.after(0, self._done, msg, "green")
         except Exception as e:
+            logging.error("Error en descarga %s: %s", url, e)
             self.after(0, self._done, f"Error: {e}", "red")
 
     def _done(self, msg: str, color: str):
         self.progress.stop()
         self.status.config(text=msg, foreground=color)
         if color == "green":
+            logging.info("Descarga completada: %s", msg)
             self.persist()
 
     def persist(self) -> None:

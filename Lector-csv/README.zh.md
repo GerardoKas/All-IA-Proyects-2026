@@ -17,7 +17,7 @@ instalar-dependencias.bat
 ## 使用方法
 
 - 可执行文件：`LectorCSV.exe`
-- 脚本：`python main.py`
+- 脚本：`python lector_csv.py`
 
 1. 使用 **浏览...** 选择一个 `.csv`，或输入路径。
 2. 按 **读取 CSV**。
@@ -27,7 +27,7 @@ instalar-dependencias.bat
 
 | 文件 | 描述 |
 |---|---|
-| `main.py` | GUI 应用程序 |
+| `lector_csv.py` | GUI 应用程序 |
 | `LectorCSV.exe` | 启动可执行文件 |
 | `App.ico` | 应用程序图标 |
 | `requirements.txt` | 无外部依赖 |

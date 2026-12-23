@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import json
@@ -13,6 +14,36 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from datetime import datetime
 from tkinterdnd2 import DND_FILES, Tk as TkinterDnD_Tk
+
+APP_DIR = os.environ.get("APP_DIR") or os.environ.get("MYAUDIOPLAYER_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "audio_player.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 try:
     import pygame
@@ -386,7 +417,9 @@ class DarkAudioPlayer(TkinterDnD_Tk):
             filetypes=[("Archivos de audio", " ".join("*" + e for e in AUDIO_EXTS)), ("Todos los archivos", "*")],
         )
         if paths:
+            logging.info("Carga de archivos iniciada: %s archivos", len(paths))
             self._add_files(list(paths))
+            logging.info("Carga de archivos finalizada: %s archivos en playlist", len(self.playlist))
 
     def on_select(self, event):
         sel = self.playlist_box.curselection()
@@ -544,6 +577,7 @@ class DarkAudioPlayer(TkinterDnD_Tk):
             pygame.mixer.music.load(track)
             pygame.mixer.music.play(loops=0)
             pygame.mixer.music.set_volume(self.volume)
+            logging.info("Reproduciendo: %s", track)
 
             # Restaurar posición si es la misma canción pausada
             if self.paused_track_index == self.current_index and self.paused_position is not None:

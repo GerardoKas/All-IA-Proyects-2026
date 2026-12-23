@@ -23,6 +23,11 @@ documento con compresion maxima. Motor: **PyMuPDF**.
   miniaturas y campos de formulario (opcional, activado por defecto).
 - Reescritura con `garbage collection`, deflate de imagenes/fuentes y
   object streams.
+- **Modo "solo imagenes"**: si el PDF contiene unicamente imagenes (sin texto
+  ni dibujos vectoriales), cada imagen se extrae una a una, se recomprime a
+  JPEG segun el DPI/calidad configurados, cada paso queda registrado en
+  `comprimir-pdf.log` y el documento final se reconstruye pagina a pagina
+  **conservando los bookmarks** del original.
 - Barra de progreso por imagen, comparacion de tamanos original/comprimido,
   menu contextual y log de errores en `comprimir-pdf.log` (se reinicia en
   cada apertura).

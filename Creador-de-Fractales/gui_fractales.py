@@ -1,5 +1,6 @@
 """Interfaz grafica para el creador de fractales."""
 
+import logging
 import os
 import sys
 import threading
@@ -7,6 +8,120 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "fractales_gui.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+
+# ---------------------------------------------------------------------------
+# Menu contextual de portapapeles para campos de texto + DnD de archivos
+# ---------------------------------------------------------------------------
+try:
+    from tkinterdnd2 import DND_FILES as _DND_FILES, TkinterDnD as _TkinterDnD
+except Exception:
+    _DND_FILES = _TkinterDnD = None
+
+_CTX_TYPES = (tk.Text, tk.Entry)
+try:
+    from tkinter import ttk as _ttk_ctx
+    _CTX_TYPES = _CTX_TYPES + (_ttk_ctx.Entry,)
+except Exception:
+    pass
+
+
+def attach_text_context_menu(root):
+    """Menu contextual (Cortar/Copiar/Pegar/Deshacer/Seleccionar todo) en Entry/Text."""
+    def _show(event):
+        w = event.widget
+        if w is None or not isinstance(w, _CTX_TYPES):
+            return
+        try:
+            state = str(w.cget("state"))
+        except tk.TclError:
+            state = "normal"
+        try:
+            has_sel = bool(w.selection_present())
+        except tk.TclError:
+            has_sel = False
+        sel_state = "normal" if has_sel else "disabled"
+        menu = tk.Menu(w, tearoff=0)
+        if state != "disabled":
+            menu.add_command(label="Deshacer",
+                             command=lambda w=w: w.event_generate("<<Undo>>"))
+            menu.add_separator()
+            menu.add_command(label="Cortar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_command(label="Pegar",
+                             command=lambda w=w: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+        else:
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_separator()
+        menu.add_command(label="Seleccionar todo",
+                         command=lambda w=w: w.event_generate("<<SelectAll>>"))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    root.bind_all("<Button-3>", _show)
+
+
+def _first_dropped_path(data):
+    import re as _re
+    paths = _re.findall(r"\{([^{}]*)\}", data or "")
+    if not paths:
+        paths = (data or "").split()
+    return paths[0].strip("{}") if paths else ""
+
+
+def enable_file_dnd(root, on_drop):
+    """Registra DnD de archivos en todo el arbol; on_drop(event, path) maneja la caida."""
+    if _TkinterDnD is None:
+        return
+
+    def _drop(event):
+        path = _first_dropped_path(event.data)
+        if path:
+            on_drop(event, path)
+
+    def _register(w):
+        try:
+            w.drop_target_register(_DND_FILES)
+            w.dnd_bind("<<Drop>>", _drop)
+        except tk.TclError:
+            pass
+        for child in w.winfo_children():
+            _register(child)
+
+    _register(root)
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 import fractales
 from PIL import Image, ImageTk
@@ -142,6 +257,7 @@ class App(tk.Tk):
         mapa = self._claves()
         self.lbl_estado.config(text="Renderizando...")
         self.update_idletasks()
+        logging.info("Renderizado iniciado: %s (iter=%s)", etiqueta, it)
 
         if etiqueta in mapa and mapa[etiqueta] in ("helecho", "sierpinski", "koch"):
             clave = mapa[etiqueta]
@@ -158,8 +274,10 @@ class App(tk.Tk):
     def _worker(self, trabajo):
         try:
             img = trabajo()
+            logging.info("Renderizado finalizado: %sx%s", img.width, img.height)
             self.after(0, lambda: self._mostrar(img))
         except Exception as e:
+            logging.error("Error renderizando: %s", e)
             self.after(0, lambda: self._error(e))
 
     def _mostrar(self, img):
@@ -183,7 +301,10 @@ class App(tk.Tk):
         if ruta:
             self.img_actual.save(ruta)
             self.lbl_estado.config(text=f"Guardado: {ruta}")
+            logging.info("Fractal guardado: %s", ruta)
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    _app = App()
+    attach_text_context_menu(_app)
+    _app.mainloop()

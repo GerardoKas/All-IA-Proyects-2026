@@ -2,6 +2,7 @@ import sys
 import os
 import calendar
 import datetime
+import logging
 import tempfile
 import webbrowser
 import warnings
@@ -35,6 +36,36 @@ try:
     HOLIDAYS_AVAILABLE = True
 except ImportError:
     HOLIDAYS_AVAILABLE = False
+
+APP_DIR = Path(os.environ.get("APP_DIR", Path(__file__).resolve().parent))
+logging.basicConfig(
+    filename=str(APP_DIR / "calendar.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 # Configuración
 APP_NAME = "Calendario Qt"
@@ -477,6 +508,8 @@ class CalendarViewer(QMainWindow):
         try:
             # Generar el contenido HTML
             print(f"[DEBUG] Generating calendar for view: {self.current_view}")
+            logging.info("Generando calendario: vista=%s mes=%s anio=%s",
+                         self.current_view, self.current_month, self.current_year)
             if self.current_view == 'yearly':
                 html_content = self.generate_yearly_calendar()
             else:
@@ -518,11 +551,14 @@ class CalendarViewer(QMainWindow):
                 month_name = calendar.month_name[self.current_month]
                 status_msg = f"Mostrando {month_name} {self.current_year} | Vista: {'Anual' if self.current_view == 'yearly' else 'Mensual'}"
                 self.statusBar().showMessage(status_msg)
+            logging.info("Calendario mostrado: %s %s (%s)",
+                         self.current_year, self.current_month, self.current_view)
 
         except Exception as e:
             error_msg = f"Error al actualizar el calendario: {str(e)}"
             print("\n!!! ERROR !!!")
             print(error_msg)
+            logging.error("Error actualizando calendario: %s", error_msg)
             import traceback
             traceback.print_exc()
 
@@ -1071,6 +1107,7 @@ def main():
         sys.exit(app.exec_())
 
     except Exception as e:
+        logging.error("Error fatal en main: %s", e, exc_info=True)
         return 1
 
 

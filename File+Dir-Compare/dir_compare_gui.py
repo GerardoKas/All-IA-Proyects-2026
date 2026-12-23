@@ -10,11 +10,127 @@ Usage:
 
 import difflib
 import hashlib
+import logging
 import os
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+APP_DIR = Path(os.environ.get("APP_DIR", Path(__file__).resolve().parent))
+logging.basicConfig(
+    filename=str(APP_DIR / "dir_compare.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+
+# ---------------------------------------------------------------------------
+# Menu contextual de portapapeles para campos de texto + DnD de archivos
+# ---------------------------------------------------------------------------
+try:
+    from tkinterdnd2 import DND_FILES as _DND_FILES, TkinterDnD as _TkinterDnD
+except Exception:
+    _DND_FILES = _TkinterDnD = None
+
+_CTX_TYPES = (tk.Text, tk.Entry)
+try:
+    from tkinter import ttk as _ttk_ctx
+    _CTX_TYPES = _CTX_TYPES + (_ttk_ctx.Entry,)
+except Exception:
+    pass
+
+
+def attach_text_context_menu(root):
+    """Menu contextual (Cortar/Copiar/Pegar/Deshacer/Seleccionar todo) en Entry/Text."""
+    def _show(event):
+        w = event.widget
+        if w is None or not isinstance(w, _CTX_TYPES):
+            return
+        try:
+            state = str(w.cget("state"))
+        except tk.TclError:
+            state = "normal"
+        try:
+            has_sel = bool(w.selection_present())
+        except tk.TclError:
+            has_sel = False
+        sel_state = "normal" if has_sel else "disabled"
+        menu = tk.Menu(w, tearoff=0)
+        if state != "disabled":
+            menu.add_command(label="Deshacer",
+                             command=lambda w=w: w.event_generate("<<Undo>>"))
+            menu.add_separator()
+            menu.add_command(label="Cortar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_command(label="Pegar",
+                             command=lambda w=w: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+        else:
+            menu.add_command(label="Copiar", state=sel_state,
+                             command=lambda w=w: w.event_generate("<<Copy>>"))
+            menu.add_separator()
+        menu.add_command(label="Seleccionar todo",
+                         command=lambda w=w: w.event_generate("<<SelectAll>>"))
+        menu.tk_popup(event.x_root, event.y_root)
+
+    root.bind_all("<Button-3>", _show)
+
+
+def _first_dropped_path(data):
+    import re as _re
+    paths = _re.findall(r"\{([^{}]*)\}", data or "")
+    if not paths:
+        paths = (data or "").split()
+    return paths[0].strip("{}") if paths else ""
+
+
+def enable_file_dnd(root, on_drop):
+    """Registra DnD de archivos en todo el arbol; on_drop(event, path) maneja la caida."""
+    if _TkinterDnD is None:
+        return
+
+    def _drop(event):
+        path = _first_dropped_path(event.data)
+        if path:
+            on_drop(event, path)
+
+    def _register(w):
+        try:
+            w.drop_target_register(_DND_FILES)
+            w.dnd_bind("<<Drop>>", _drop)
+        except tk.TclError:
+            pass
+        for child in w.winfo_children():
+            _register(child)
+
+    _register(root)
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 def file_hash(path: Path) -> str:
     h = hashlib.sha256()
@@ -50,7 +166,7 @@ def make_diff(a_path: Path, b_path: Path) -> str:
     )
 
 
-class DirCompareApp(tk.Tk):
+class DirCompareApp(_TkinterDnD.Tk if _TkinterDnD else tk.Tk):
     STATUS_TAGS = {
         "only_a": "only_a",
         "only_b": "only_b",
@@ -70,19 +186,32 @@ class DirCompareApp(tk.Tk):
         self.results: list[tuple[str, str, Path | None, Path | None]] = []
 
         self._build_ui()
+        attach_text_context_menu(self)
+        enable_file_dnd(self, self._on_drop)
+
+    def _on_drop(self, event, path: str) -> None:
+        w = event.widget
+        if w is self.entry_a:
+            self.dir_a.set(path)
+        elif w is self.entry_b:
+            self.dir_b.set(path)
+        elif not self.dir_a.get():
+            self.dir_a.set(path)
 
     def _build_ui(self) -> None:
         top = ttk.Frame(self, padding=8)
         top.pack(fill="x")
 
         ttk.Label(top, text="Folder A:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(top, textvariable=self.dir_a).grid(row=0, column=1, sticky="ew", padx=4)
+        self.entry_a = ttk.Entry(top, textvariable=self.dir_a)
+        self.entry_a.grid(row=0, column=1, sticky="ew", padx=4)
         ttk.Button(top, text="Browse...", command=lambda: self._browse_dir(self.dir_a)).grid(
             row=0, column=2
         )
 
         ttk.Label(top, text="Folder B:").grid(row=1, column=0, sticky="w")
-        ttk.Entry(top, textvariable=self.dir_b).grid(row=1, column=1, sticky="ew", padx=4)
+        self.entry_b = ttk.Entry(top, textvariable=self.dir_b)
+        self.entry_b.grid(row=1, column=1, sticky="ew", padx=4)
         ttk.Button(top, text="Browse...", command=lambda: self._browse_dir(self.dir_b)).grid(
             row=1, column=2
         )
@@ -164,6 +293,7 @@ class DirCompareApp(tk.Tk):
 
         self.status_var.set("Scanning and comparing...")
         self.update_idletasks()
+        logging.info("Comparacion de carpetas iniciada: A=%s B=%s", dir_a, dir_b)
 
         try:
             files_a = scan_directory(dir_a)
@@ -171,6 +301,7 @@ class DirCompareApp(tk.Tk):
         except OSError as exc:
             messagebox.showerror("Error", str(exc))
             self.status_var.set("Comparison failed.")
+            logging.error("Error comparando carpetas: %s", exc)
             return
 
         self.results = []
@@ -192,6 +323,10 @@ class DirCompareApp(tk.Tk):
         self.status_var.set(
             f"Done: {n_a} only in A, {n_b} only in B, {n_d} differ "
             f"({total} files scanned)."
+        )
+        logging.info(
+            "Comparacion finalizada: %s solo en A, %s solo en B, %s difieren (%s archivos)",
+            n_a, n_b, n_d, total,
         )
         self._clear_diff("Select a 'differ' file and click Show Diff.")
 

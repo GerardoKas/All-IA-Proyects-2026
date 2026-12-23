@@ -39,7 +39,7 @@ pip install -r requirements.txt
 
 1. Ejecuta la aplicación:
 ```bash
-python main.py
+python image_magick.py
 ```
 
 2. Carga una imagen usando el botón "Load Image"

@@ -45,14 +45,14 @@ Una potente aplicación con interfaz gráfica (GUI) para convertir sitios web co
    ```
 4. Ejecuta la aplicación:
    ```bash
-   python main.py
+   python web_to_pdf.py
    ```
 
 ## Uso
 
 1. Ejecuta la aplicación:
    - **Ejecutable**: Doble clic en `WebToPDF.exe`
-   - **Código fuente**: `python main.py`
+   - **Código fuente**: `python web_to_pdf.py`
 2. Introduce la **URL** del sitio, selecciona un **archivo HTML local**, o indica una **carpeta** (usará su archivo principal automáticamente).
 3. Selecciona la **ruta de destino** para el PDF final.
 4. Configura las opciones disponibles:
@@ -118,7 +118,7 @@ Para añadir tus propios selectores:
 
 ## Archivos del Proyecto
 
-- `main.py`: Aplicación principal
+- `web_to_pdf.py`: Aplicación principal
 - `WebToPDF.exe`: Ejecutable standalone (generado con `csc.exe`)
 - `WebToPDFLauncher.cs`: Launcher C# usado para compilar el exe
 - `_patch_version.py`: Script para escribir los metadatos de versión del exe

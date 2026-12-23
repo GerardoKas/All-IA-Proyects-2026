@@ -33,12 +33,12 @@ pip install -r requirements.txt
 
 ### Run the application
 ```bash
-python main.py
+python untextarea.py
 ```
 
 ### Open a specific file
 ```bash
-python main.py archivo.txt
+python untextarea.py archivo.txt
 ```
 
 ## Drag and Drop Features

@@ -32,9 +32,12 @@ from PyQt5.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
+# Carpeta de la app: junto al .py, o la del .exe si el launcher pasa APP_DIR
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".pyqt_browser")
 SESSIONS_DIR = os.path.join(CONFIG_DIR, "sessions")
-LOG_DIR = os.path.join(CONFIG_DIR, "logs")
+LOG_DIR = APP_DIR
 LOG_FILE = os.path.join(LOG_DIR, "browser.log")
 HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".web_browser_history.json")
 MAX_HISTORY_ENTRIES = 100
@@ -461,7 +464,7 @@ class Browser(QMainWindow):
             "[%(asctime)s] [%(levelname)-8s] %(message)s",
             datefmt="%Y-%m-%d %H:%M:%S",
         )
-        file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+        file_handler = logging.FileHandler(LOG_FILE, mode="w", encoding="utf-8")
         file_handler.setLevel(logging.DEBUG)
         file_handler.setFormatter(formatter)
         console_handler = logging.StreamHandler()
@@ -470,6 +473,23 @@ class Browser(QMainWindow):
         self.logger.addHandler(file_handler)
         self.logger.addHandler(console_handler)
         self.logger.info(f"Archivo de registro: {LOG_FILE}")
+
+        import atexit as _atexit_app
+        import sys as _sys_app
+
+        _APP_STATE = {"fatal": False}
+
+        def _excepthook_app(exc_type, exc, tb):
+            _APP_STATE["fatal"] = True
+            self.logger.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+        _sys_app.excepthook = _excepthook_app
+
+        def _log_shutdown():
+            modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+            self.logger.info("Aplicacion cerrada: %s", modo)
+
+        _atexit_app.register(_log_shutdown)
 
     def _finish_startup(self):
         """Configuración diferida del perfil y arranque de la sesión."""

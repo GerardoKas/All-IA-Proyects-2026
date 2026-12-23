@@ -1,4 +1,5 @@
 import os
+import logging
 import subprocess
 import re
 import tempfile
@@ -6,6 +7,36 @@ import shutil
 import glob
 import html
 from html.parser import HTMLParser
+
+APP_DIR = os.environ.get("APP_DIR") or os.path.dirname(os.path.abspath(__file__))
+logging.basicConfig(
+    filename=os.path.join(APP_DIR, "chm2pdf.log"),
+    filemode="w",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+logging.info("Aplicacion iniciada")
+
+import atexit as _atexit_app
+import sys as _sys_app
+
+_APP_STATE = {"fatal": False}
+
+
+def _excepthook_app(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
+    logging.error("Error fatal no controlado", exc_info=(exc_type, exc, tb))
+
+
+_sys_app.excepthook = _excepthook_app
+
+
+def _log_shutdown_app():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    logging.info(f"Aplicacion cerrada: {modo}")
+
+
+_atexit_app.register(_log_shutdown_app)
 
 class TitleParser(HTMLParser):
     def __init__(self):
@@ -133,6 +164,7 @@ def extract_chm(chm_path, out_dir):
     result = subprocess.run(['7z', 'x', chm_path, f'-o{out_dir}', '-y'], capture_output=True, text=True)
     if result.returncode != 0:
         print(f"Error extracting CHM: {result.stderr}")
+        logging.error("Error extrayendo CHM %s: %s", chm_path, result.stderr)
         return False
     return True
 
@@ -266,6 +298,7 @@ def convert_to_pdf(chm_dir, items, output_pdf, progress_callback=None, use_entit
             else:
                 if progress_callback:
                     progress_callback(processed_count, f"Error en wkhtmltopdf (Código {result.returncode}):\n{result.stderr}")
+                logging.error("Error wkhtmltopdf (codigo %s): %s", result.returncode, result.stderr)
                 return False
     except OSError as e:
         if progress_callback:
@@ -289,7 +322,8 @@ def main(chm_path, output_pdf, progress_callback=None, use_entities=False):
     temp_dir = tempfile.mkdtemp(prefix='chm_conv_')
     if progress_callback:
         progress_callback(0, f"Carpeta temporal: {temp_dir}")
-    
+    logging.info("Conversion CHM->PDF iniciada: %s -> %s", chm_path, output_pdf)
+
     success = False
     try:
         if progress_callback:
@@ -319,7 +353,8 @@ def main(chm_path, output_pdf, progress_callback=None, use_entities=False):
         if progress_callback:
             progress_callback(0, "Limpiando archivos temporales...")
         shutil.rmtree(temp_dir)
-    
+
+    logging.info("Conversion CHM->PDF finalizada: exito=%s, pdf=%s", success, output_pdf)
     return success
 
 if __name__ == "__main__":

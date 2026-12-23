@@ -35,7 +35,8 @@ except Exception:
     DND_FILES = None
 
 # Carpeta de la app: junto al .py, o la del .exe si el launcher pasa PDFCOMPRESSOR_APP_DIR
-APP_DIR = Path(os.environ.get("PDFCOMPRESSOR_APP_DIR", Path(__file__).resolve().parent))
+APP_DIR = Path(os.environ.get("APP_DIR") or os.environ.get("PDFCOMPRESSOR_APP_DIR")
+               or Path(__file__).resolve().parent)
 LOG_FILE = APP_DIR / "comprimir-pdf.log"
 CONFIG_FILE = APP_DIR / "config.json"
 
@@ -68,11 +69,24 @@ def log_info(msg: str) -> None:
     logging.info(msg)
 
 
+_APP_STATE = {"fatal": False}
+
+
 def excepthook(exc_type, exc, tb):
+    _APP_STATE["fatal"] = True
     logging.error("CRASH no controlado", exc_info=(exc_type, exc, tb))
 
 
 sys.excepthook = excepthook
+
+
+def _log_shutdown():
+    modo = "error fatal" if _APP_STATE["fatal"] else "cierre normal"
+    log_info(f"Aplicacion cerrada: {modo}")
+
+
+import atexit as _atexit_app
+_atexit_app.register(_log_shutdown)
 
 log_info("Aplicacion iniciada")
 
@@ -92,6 +106,7 @@ DEFAULT_CONFIG = {
     "clean": True,   # quitar metadatos, adjuntos y JavaScript
     "out_dir": "",   # "" = misma carpeta del PDF de entrada
     "same_dir": False,  # True = salida junto al original como <nombre>-comprimido.pdf
+    "image_only": False,  # True = forzar modo solo-imagenes (saltar analisis)
 }
 
 
@@ -153,12 +168,91 @@ def _has_alpha(pix) -> bool:
     return bool(pix.alpha) or pix.n == pix.colorspace.n + 1
 
 
-def _process_image(doc, xref: int, target_dpi: int, jpeg_quality: int) -> bool:
-    """Recomprime la imagen xref si su DPI efectivo supera target_dpi. Devuelve True si la toco."""
-    try:
-        pix = pymupdf.Pixmap(doc, xref)
-    except Exception:
+def _process_image(doc, xref: int, target_dpi: int, jpeg_quality: int,
+                   info: dict | None = None) -> bool:
+    """Recomprime la imagen xref si su DPI efectivo supera target_dpi.
+    info: {"w","h","smask","pages","rects"} precalculado por _collect_image_refs
+    (evita re-escanear todas las paginas por imagen). Devuelve True si la toco."""
+    info = info or {}
+    w, h = int(info.get("w") or 0), int(info.get("h") or 0)
+    rects = list(info.get("rects") or [])
+    pages = list(info.get("pages") or [])
+
+    pix = None
+    if not (w and h):
+        # Sin dimensiones conocidas: decodificar para obtenerlas
+        try:
+            pix = pymupdf.Pixmap(doc, xref)
+        except Exception:
+            return False
+        try:
+            w, h = pix.width, pix.height
+        except Exception:
+            return False
+
+    if w < 8 or h < 8:
         return False
+
+    # DPI efectivo: peor caso entre todas las paginas donde se usa
+    eff_dpi = 0.0
+    for r in rects:
+        if r.width <= 0 or r.height <= 0:
+            continue
+        dw, dh = r.width / 72.0, r.height / 72.0  # pulgadas
+        if dw > 0 and dh > 0:
+            eff_dpi = max(eff_dpi, w / dw, h / dh)
+    if eff_dpi <= 0:
+        return False
+
+    needs_resize = eff_dpi > target_dpi
+    # Sin reescalado: aun asi recomprimir a la calidad objetivo
+    # (sin smask, y solo si la calidad pedida es baja)
+    same_size_recompress = (not needs_resize and jpeg_quality <= 90
+                            and not info.get("smask"))
+    if not needs_resize and not same_size_recompress:
+        return False  # ya esta por debajo del objetivo (sin decodificar nada)
+
+    scale = target_dpi / eff_dpi if needs_resize else 1.0
+    nw = max(8, int(round(w * scale)))
+    nh = max(8, int(round(h * scale)))
+    if needs_resize and nw >= w and nh >= h:
+        return False
+
+    # Camino rapido: el stream ya es JPEG -> draft() decodifica a menor res
+    if not info.get("smask"):
+        data = _jpeg_stream_fast(doc, xref, w, h, nw, nh, jpeg_quality)
+        if data:
+            if same_size_recompress:
+                # Solo reemplazar si el re-encode realmente ahorra bytes
+                try:
+                    if len(data) >= len(doc.xref_stream(xref) or b""):
+                        return False
+                except Exception:
+                    pass
+            if pages:
+                try:
+                    doc[pages[0]].replace_image(xref, stream=data)
+                    return True
+                except Exception:
+                    pass
+            # Sin pagina conocida: escaneo de respaldo
+            for pno in range(doc.page_count):
+                try:
+                    if doc[pno].get_image_rects(xref):
+                        doc[pno].replace_image(xref, stream=data)
+                        return True
+                except Exception:
+                    continue
+            return False
+        # Si el stream no era JPEG (raw/FlateDecode), el camino general
+        # tambien sirve para el re-encode a igual tamano.
+
+    # Camino general: decodificar con Pixmap y recomprimir
+    if pix is None:
+        try:
+            pix = pymupdf.Pixmap(doc, xref)
+        except Exception:
+            return False
     try:
         # Colores fuera de gray/RGB (CMYK, ICC...) -> RGB
         # Normalizar a RGB (convierte CMYK/ICC/etc.); si falla se conserva el original
@@ -168,38 +262,12 @@ def _process_image(doc, xref: int, target_dpi: int, jpeg_quality: int) -> bool:
             except Exception:
                 pass
 
-        w, h = pix.width, pix.height
-        if w < 8 or h < 8:
-            return False
-
-        # DPI efectivo: peor caso entre todas las paginas donde se usa
-        eff_dpi = 0.0
-        for pno in range(doc.page_count):
-            try:
-                rects = doc[pno].get_image_rects(xref)
-            except Exception:
-                rects = []
-            for r in rects:
-                if r.width <= 0 or r.height <= 0:
-                    continue
-                dw, dh = r.width / 72.0, r.height / 72.0  # pulgadas
-                if dw > 0 and dh > 0:
-                    eff_dpi = max(eff_dpi, w / dw, h / dh)
-        if eff_dpi <= 0 or eff_dpi <= target_dpi:
-            return False  # ya esta por debajo del objetivo
-
-        scale = target_dpi / eff_dpi
-        nw = max(8, int(round(w * scale)))
-        nh = max(8, int(round(h * scale)))
-        if nw >= w and nh >= h:
-            return False
-
         alpha = _has_alpha(pix)
         im = _to_pil(pix)
         if im is not None:
             if alpha and im.mode not in ("RGBA", "LA", "PA"):
                 im = im.convert("RGBA")
-            im = im.resize((nw, nh), _pil_lanczos())
+            im = im.resize((nw, nh), _pil_resample())
             data = _save_png(im) if alpha else _save_jpeg(im, jpeg_quality)
         else:
             pix2 = pymupdf.Pixmap(pix, float(nw), float(nh))
@@ -209,7 +277,22 @@ def _process_image(doc, xref: int, target_dpi: int, jpeg_quality: int) -> bool:
         if not data:
             return False
 
+        if same_size_recompress:
+            # Solo reemplazar si el re-encode realmente ahorra bytes
+            try:
+                orig = doc.xref_stream(xref)
+                if orig and len(data) >= len(orig):
+                    return False
+            except Exception:
+                pass
+
         # Reemplazar en la primera pagina que referencia la imagen (xref es global)
+        if pages:
+            try:
+                doc[pages[0]].replace_image(xref, stream=data)
+                return True
+            except Exception:
+                pass
         for pno in range(doc.page_count):
             try:
                 if doc[pno].get_image_rects(xref):
@@ -228,44 +311,393 @@ def _process_image(doc, xref: int, target_dpi: int, jpeg_quality: int) -> bool:
             pass
 
 
-_PIL_LANCZOS = None
+_PIL_RESAMPLE = None
 
 
-def _pil_lanczos():
-    global _PIL_LANCZOS
-    if _PIL_LANCZOS is None:
+def _pil_resample():
+    """Filtro de remuestreo rapido (BILINEAR): suficiente para imagenes
+    que luego se guardan como JPEG y mucho mas rapido que LANCZOS."""
+    global _PIL_RESAMPLE
+    if _PIL_RESAMPLE is None:
         try:
             from PIL import Image
-            _PIL_LANCZOS = Image.LANCZOS
+            _PIL_RESAMPLE = getattr(getattr(Image, "Resampling", Image), "BILINEAR", 2)
         except Exception:
-            _PIL_LANCZOS = 1
-    return _PIL_LANCZOS
+            _PIL_RESAMPLE = 2
+    return _PIL_RESAMPLE
 
 
-def _count_javascript(doc) -> int:
+def _jpeg_stream_fast(doc, xref: int, w: int, h: int, nw: int, nh: int,
+                      quality: int):
+    """Intenta decodificar el stream del xref directamente como JPEG con
+    Image.draft() (decodifica a menor resolucion sin pasar por Pixmap).
+    Devuelve bytes JPEG o None si el stream no es JPEG o falla."""
+    try:
+        import io
+        from PIL import Image
+        raw = doc.xref_stream(xref)
+        if not raw:
+            return None
+        im = Image.open(io.BytesIO(raw))
+        if im.format != "JPEG":
+            return None
+        if im.mode in ("L", "RGB"):
+            try:
+                im.draft(im.mode, (max(1, nw), max(1, nh)))
+            except Exception:
+                pass
+        im.load()
+        if im.mode == "CMYK":
+            im = im.convert("RGB")
+        elif im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        if im.size != (nw, nh):
+            im = im.resize((nw, nh), _pil_resample())
+        return _save_jpeg(im, quality)
+    except Exception:
+        return None
+
+
+def _page_is_image_only(page) -> bool:
+    """True si la pagina solo contiene imagen(es): sin texto ni dibujos vectoriales."""
+    try:
+        if page.get_images(full=True):
+            pass
+        else:
+            return False
+    except Exception:
+        return False
+    try:
+        if page.get_text("text").strip():
+            return False
+    except Exception:
+        pass
+    try:
+        if page.get_drawings():
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _image_only_pages(doc, status_cb=None) -> list | None:
+    """Devuelve la lista de paginas si TODO el documento es solo imagenes; None si no."""
+    if doc.page_count == 0:
+        return None
+    for pno in range(doc.page_count):
+        try:
+            if not _page_is_image_only(doc[pno]):
+                return None
+        except Exception:
+            return None
+        if status_cb and (pno % 5 == 0 or pno == doc.page_count - 1):
+            status_cb(f"Detectando PDF de solo imagenes: {pno + 1}/{doc.page_count}")
+    return list(range(doc.page_count))
+
+
+def _collect_image_refs(doc, status_cb=None) -> dict:
+    """Mapa xref -> {"w","h","smask","pages","rects"} en UNA sola pasada por las
+    paginas (antes se re-escanearon todas las paginas por cada imagen)."""
+    refs = {}
+    total = doc.page_count
+    for pno in range(total):
+        try:
+            imgs = doc[pno].get_images(full=True)
+        except Exception:
+            imgs = []
+        for img in imgs:
+            xref = img[0]
+            ent = refs.get(xref)
+            if ent is None:
+                ent = refs[xref] = {
+                    "w": int(img[2] or 0), "h": int(img[3] or 0),
+                    "smask": int(img[1] or 0), "pages": [], "rects": [],
+                }
+            if pno not in ent["pages"]:
+                ent["pages"].append(pno)
+            try:
+                for r in doc[pno].get_image_rects(xref):
+                    ent["rects"].append(r)
+            except Exception:
+                pass
+        if status_cb and (pno % 5 == 0 or pno == total - 1):
+            status_cb(f"Indexando imagenes: pagina {pno + 1}/{total}")
+    return refs
+
+
+def _compress_image_to_jpeg(doc, xref: int, rect, target_dpi: int,
+                            jpeg_quality: int, img_wh=None):
+    """Extrae la imagen xref, la reescala segun su DPI efectivo en rect y la
+    devuelve como JPEG. img_wh = (w, h) del xref si ya se conocen.
+    Devuelve dict con datos o None si falla."""
+    w = h = 0
+    if img_wh:
+        try:
+            w, h = int(img_wh[0] or 0), int(img_wh[1] or 0)
+        except Exception:
+            w = h = 0
+
+    pix = None
+    if not (w and h):
+        try:
+            pix = pymupdf.Pixmap(doc, xref)
+        except Exception as e:
+            log_error(f"No se pudo abrir la imagen xref {xref}: {e}")
+            return None
+        try:
+            w, h = pix.width, pix.height
+        except Exception:
+            return None
+
+    if w < 8 or h < 8:
+        return None
+
+    # DPI efectivo en el rectangulo donde se muestra
+    eff_dpi = 0.0
+    if rect is not None and rect.width > 0 and rect.height > 0:
+        dw, dh = rect.width / 72.0, rect.height / 72.0
+        eff_dpi = max(w / dw, h / dh)
+
+    scale = 1.0
+    if eff_dpi > target_dpi > 0:
+        scale = target_dpi / eff_dpi
+    nw = max(8, int(round(w * scale)))
+    nh = max(8, int(round(h * scale)))
+
+    # Camino rapido: stream JPEG -> draft() a menor resolucion
+    data = _jpeg_stream_fast(doc, xref, w, h, nw, nh, jpeg_quality)
+    if data:
+        return {
+            "data": data, "w": w, "h": h, "eff_dpi": eff_dpi,
+            "new_w": nw, "new_h": nh, "bytes_in": None, "bytes_out": len(data),
+        }
+
+    try:
+        if pix is None:
+            pix = pymupdf.Pixmap(doc, xref)
+        if pix.colorspace is None or getattr(pix.colorspace, "n", 0) != 1:
+            try:
+                pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+            except Exception:
+                pass
+
+        alpha = _has_alpha(pix)
+        im = _to_pil(pix)
+        if im is not None:
+            if alpha and im.mode not in ("RGBA", "LA", "PA"):
+                im = im.convert("RGBA")
+            if (nw, nh) != (w, h):
+                im = im.resize((nw, nh), _pil_resample())
+            data = _save_jpeg(im, jpeg_quality)  # _save_jpeg compone alpha sobre blanco
+            out_w, out_h = im.width, im.height
+        else:
+            if scale < 1.0:
+                pix2 = pymupdf.Pixmap(pix, float(nw), float(nh))
+            else:
+                pix2 = pix
+            try:
+                if alpha:
+                    # Sin Pillow: componer sobre blanco via pixmap RGB
+                    base = pymupdf.Pixmap(pymupdf.csRGB, pix2)
+                    data = base.tobytes("jpeg", jpg_quality=jpeg_quality)
+                else:
+                    data = pix2.tobytes("jpeg", jpg_quality=jpeg_quality)
+            except Exception:
+                data = None
+            out_w, out_h = pix2.width, pix2.height
+            if pix2 is not pix:
+                pix2 = None
+        if not data:
+            return None
+        return {
+            "data": data, "w": w, "h": h, "eff_dpi": eff_dpi,
+            "new_w": out_w, "new_h": out_h, "bytes_in": None, "bytes_out": len(data),
+        }
+    except Exception as e:
+        log_error(f"Imagen xref {xref}: {e}")
+        return None
+    finally:
+        try:
+            pix = None
+        except Exception:
+            pass
+
+
+def _rebuild_image_only_pdf(doc, dst: Path, dpi: int, jpeg_quality: int,
+                            progress_cb=None, status_cb=None) -> dict:
+    """Reconstruye el PDF extrayendo cada imagen, recomprimiendola a JPEG y
+    copiando los bookmarks. Devuelve estadisticas."""
+    stats = {"imagenes": 0, "imagenes_total": 0, "adjuntos": 0, "js": 0,
+             "meta": 0, "paginas": doc.page_count, "modo": "imagenes",
+             "bookmarks": 0}
+
+    toc = []
+    try:
+        toc = doc.get_toc(simple=True) or []
+    except Exception as e:
+        log_error(f"No se pudieron leer los bookmarks: {e}")
+    stats["bookmarks"] = len(toc)
+    log_info(f"PDF solo imagenes detectado: {doc.page_count} paginas, "
+             f"{stats['bookmarks']} bookmarks. Reconstruyendo con JPEG.")
+
+    out = pymupdf.open()
+    done_xrefs = set()  # xrefs ya recomprimidos (evita doble proceso si se repiten)
+    try:
+        img_count = 0
+        for pno in range(doc.page_count):
+            page = doc[pno]
+            try:
+                imgs = page.get_images(full=True)
+            except Exception:
+                imgs = []
+            stats["imagenes_total"] += len(imgs)
+
+            if status_cb and (pno % 5 == 0 or pno == doc.page_count - 1):
+                status_cb(f"Reconstruyendo PDF: pagina {pno + 1}/{doc.page_count}")
+
+            # Salvaguarda: pagina sin imagenes o con texto -> se copia integra
+            # (protege el modo forzado "solo imagenes" si el PDF tiene contenido)
+            try:
+                has_text = bool(page.get_text("text").strip())
+            except Exception:
+                has_text = False
+            if not imgs or has_text:
+                # Pagina con texto (p. ej. capa OCR): recomprimir sus imagenes
+                # en el documento original para que insert_pdf copie ya
+                # comprimidas, sin perder el texto.
+                if has_text and imgs:
+                    for img in imgs:
+                        xref = img[0]
+                        if xref in done_xrefs:
+                            continue
+                        done_xrefs.add(xref)
+                        try:
+                            rects = page.get_image_rects(xref)
+                        except Exception:
+                            rects = []
+                        info = {"pages": [pno], "rects": rects,
+                                "smask": img[1] if len(img) > 1 else 0}
+                        try:
+                            info["w"] = int(img[2] or 0)
+                            info["h"] = int(img[3] or 0)
+                        except Exception:
+                            pass
+                        try:
+                            if _process_image(doc, xref, dpi, jpeg_quality,
+                                              info=info):
+                                stats["imagenes"] += 1
+                                log_info(f"Pagina {pno + 1} imagen xref {xref}: "
+                                         f"recomprimida (pagina con texto)")
+                        except Exception as e:
+                            log_error(f"Pagina {pno + 1} imagen xref {xref}: {e}")
+                try:
+                    out.insert_pdf(doc, from_page=pno, to_page=pno)
+                    log_info(f"Pagina {pno + 1}: copiada integra "
+                             f"({'sin imagenes' if not imgs else 'tiene texto'})")
+                except Exception as e:
+                    log_error(f"No se pudo copiar la pagina {pno + 1}: {e}")
+                    try:
+                        out.new_page(width=page.rect.width, height=page.rect.height)
+                    except Exception:
+                        pass
+                continue
+
+            new_page = out.new_page(width=page.rect.width, height=page.rect.height)
+            for img in imgs:
+                xref = img[0]
+                img_count += 1
+                try:
+                    rects = page.get_image_rects(xref)
+                except Exception:
+                    rects = []
+                # Rectangulo mas grande como referencia de tamano/DPI
+                rect = None
+                if rects:
+                    rect = max(rects, key=lambda r: max(r.width, r.height))
+                img_wh = None
+                try:
+                    img_wh = (int(img[2] or 0), int(img[3] or 0))
+                except Exception:
+                    pass
+                res = _compress_image_to_jpeg(doc, xref, rect, dpi, jpeg_quality,
+                                              img_wh=img_wh)
+                if res is None:
+                    log_info(f"Pagina {pno + 1} imagen xref {xref}: sin cambios "
+                             f"(no recomprimible)")
+                    continue
+                if rect is not None and rect.width > 0 and rect.height > 0:
+                    new_page.insert_image(rect, stream=res["data"],
+                                          keep_proportion=True)
+                else:
+                    # Sin rect: ocupar toda la pagina manteniendo proporcion
+                    new_page.insert_image(new_page.rect, stream=res["data"],
+                                          keep_proportion=True)
+                stats["imagenes"] += 1
+                log_info(
+                    f"Pagina {pno + 1} imagen xref {xref}: "
+                    f"{res['w']}x{res['h']} ({res['eff_dpi']:.0f} dpi) -> "
+                    f"{res['new_w']}x{res['new_h']} JPEG q{jpeg_quality}, "
+                    f"{res['bytes_out'] / 1024:.1f} KB"
+                )
+                if progress_cb:
+                    progress_cb(img_count, stats["imagenes_total"])
+
+        if toc:
+            try:
+                out.set_toc(toc)
+                log_info(f"Bookmarks copiados al nuevo PDF: {len(toc)}")
+            except Exception as e:
+                log_error(f"No se pudieron copiar los bookmarks: {e}")
+
+        # Limpieza basica del documento nuevo (sin metadatos de todos modos)
+        try:
+            out.set_metadata({})
+        except Exception:
+            pass
+
+        log_info("Guardando PDF...")
+        if status_cb:
+            status_cb("Guardando PDF...")
+        out.save(
+            str(dst),
+            garbage=4,
+            clean=True,
+            deflate=True,
+            deflate_images=True,
+            use_objstms=True,
+        )
+    finally:
+        out.close()
+    return stats
+
+
+def _count_javascript(doc, status_cb=None) -> int:
     """Cuenta acciones JavaScript escaneando los xref (barato, sin API dedicada)."""
     count = 0
     try:
-        for xref in range(1, doc.xref_length()):
+        n = doc.xref_length()
+        for i, xref in enumerate(range(1, n)):
             try:
                 obj = doc.xref_object(xref, compressed=False)
             except Exception:
                 continue
-            if "/JavaScript" in obj or "/JS" in obj or "/JavaScript" in obj:
+            if "/JavaScript" in obj or "/JS" in obj:
                 count += 1
+            if status_cb and i % 1000 == 999:
+                status_cb(f"Limpiando documento: {i + 1}/{n} objetos")
     except Exception:
         pass
     return count
 
 
-def _clean_document(doc) -> dict:
+def _clean_document(doc, status_cb=None) -> dict:
     """Quita metadatos, adjuntos, JavaScript y miniaturas. Devuelve contadores."""
     stats = {"adjuntos": 0, "js": 0, "meta": 0}
     try:
         stats["adjuntos"] = doc.embfile_count()
     except Exception:
         pass
-    stats["js"] = _count_javascript(doc)
+    stats["js"] = _count_javascript(doc, status_cb=status_cb)
     try:
         doc.scrub(
             attached_files=True,
@@ -326,39 +758,65 @@ def build_output_path(src: Path, out_dir: str = "", suffix: str = "_comprimido")
 
 
 def compress_pdf(src: Path, dst: Path, dpi: int, jpeg_quality: int,
-                 clean: bool = True, progress_cb=None) -> dict:
-    """Comprime src -> dst. Devuelve estadisticas."""
+                 clean: bool = True, progress_cb=None, status_cb=None,
+                 image_only=None) -> dict:
+    """Comprime src -> dst. Devuelve estadisticas.
+    image_only: True = forzar modo solo-imagenes, False = forzar modo normal,
+    None = autodetectar."""
     if pymupdf is None:
         raise RuntimeError("PyMuPDF no esta instalado. Ejecuta instalar-dependencias.bat")
 
     doc = pymupdf.open(str(src))
-    stats = {"imagenes": 0, "imagenes_total": 0, "adjuntos": 0, "js": 0, "meta": 0}
+    stats = {"imagenes": 0, "imagenes_total": 0, "adjuntos": 0, "js": 0, "meta": 0,
+             "modo": "normal"}
+    t0 = time.monotonic()
+    log_info(f"Compresion iniciada: {src} -> {dst} | dpi={dpi} jpeg={jpeg_quality} "
+             f"clean={clean} image_only={image_only}")
+
+    def _phase(msg):
+        """Fase principal: va al log y a la barra de estado (sin progreso por item)."""
+        log_info(msg)
+        if status_cb:
+            status_cb(msg)
+
     try:
+        # Si el PDF solo contiene imagenes: extraer, recomprimir a JPEG y
+        # reconstruir el documento copiando los bookmarks.
+        if image_only is not False:
+            _phase("Detectando tipo de PDF...")
+            is_image_only = (image_only is True
+                             or _image_only_pages(doc, status_cb=status_cb) is not None)
+            if is_image_only:
+                stats = _rebuild_image_only_pdf(
+                    doc, dst, dpi, jpeg_quality,
+                    progress_cb=progress_cb, status_cb=status_cb)
+                log_info(f"Compresion finalizada (modo imagenes): "
+                         f"{stats['imagenes']}/{stats['imagenes_total']} imagenes, "
+                         f"{stats.get('bookmarks', 0)} bookmarks en "
+                         f"{time.monotonic() - t0:.1f}s")
+                return stats
+            if image_only is None:
+                log_info("PDF no es solo imagenes: modo normal")
+
         if clean:
-            c = _clean_document(doc)
+            _phase("Limpiando documento...")
+            c = _clean_document(doc, status_cb=status_cb)
             stats.update({k: v for k, v in c.items()})
 
-        # Xrefs unicos de imagen en todo el documento
-        xrefs = []
-        seen = set()
-        for pno in range(doc.page_count):
-            try:
-                imgs = doc[pno].get_images(full=True)
-            except Exception:
-                imgs = []
-            for img in imgs:
-                x = img[0]
-                if x not in seen:
-                    seen.add(x)
-                    xrefs.append(x)
+        # Mapa xref -> paginas/rects en una sola pasada (evita O(imgs x paginas))
+        _phase("Indexando imagenes...")
+        refs = _collect_image_refs(doc, status_cb=status_cb)
+        xrefs = list(refs.keys())
         stats["imagenes_total"] = len(xrefs)
 
+        _phase("Recomprimiendo imagenes...")
         for i, xref in enumerate(xrefs):
-            if _process_image(doc, xref, dpi, jpeg_quality):
+            if _process_image(doc, xref, dpi, jpeg_quality, info=refs[xref]):
                 stats["imagenes"] += 1
             if progress_cb:
                 progress_cb(i + 1, len(xrefs))
 
+        _phase("Guardando PDF...")
         doc.save(
             str(dst),
             garbage=4,
@@ -370,6 +828,9 @@ def compress_pdf(src: Path, dst: Path, dpi: int, jpeg_quality: int,
         )
     finally:
         doc.close()
+    log_info(f"Compresion finalizada (modo normal): "
+             f"{stats['imagenes']}/{stats['imagenes_total']} imagenes en "
+             f"{time.monotonic() - t0:.1f}s")
     return stats
 
 
@@ -388,6 +849,8 @@ def _cli(argv=None) -> int:
     parser.add_argument("--jpeg", type=int, default=0, help="Calidad JPEG 1-100 (anula preset)")
     parser.add_argument("--sin-limpieza", action="store_true",
                         help="No quitar metadatos, adjuntos ni JavaScript")
+    parser.add_argument("--solo-imagenes", action="store_true",
+                        help="Forzar modo solo-imagenes (saltar el analisis)")
     parser.add_argument("--info", action="store_true",
                         help="Mostrar informacion del PDF sin comprimirlo")
     args = parser.parse_args(argv)
@@ -435,6 +898,8 @@ def _cli(argv=None) -> int:
             clean=clean,
             progress_cb=lambda i, n: print(f"\rImagenes: {i}/{n}", end="", flush=True)
             if n else None,
+            status_cb=lambda s: print(f"\n-- {s}", flush=True),
+            image_only=True if args.solo_imagenes else None,
         )
     except Exception as e:
         log_error(f"CLI error {src}: {e}")
@@ -448,7 +913,8 @@ def _cli(argv=None) -> int:
     pct = (1 - mb_out / mb_in) * 100 if mb_in else 0
     sign = "-" if pct >= 0 else "+"
     elapsed = time.monotonic() - t0
-    print(f"OK {src.name} -> {dst}")
+    modo = "solo imagenes (JPEG + bookmarks)" if stats.get("modo") == "imagenes" else "normal"
+    print(f"OK {src.name} -> {dst}  [{modo}]")
     print(f"{mb_in:.2f} MB -> {mb_out:.2f} MB ({sign}{abs(pct):.0f}%) "
           f"| imagenes recomprimidas: {stats['imagenes']}/{stats['imagenes_total']} "
           f"| adjuntos quitados: {stats['adjuntos']} | en {elapsed:.1f}s")
@@ -460,13 +926,15 @@ def _cli(argv=None) -> int:
 # ---------------------------------------------------------------- GUI
 
 class CompressWorker(threading.Thread):
-    def __init__(self, src: Path, dst: Path, dpi: int, jpeg: int, clean: bool, ui_queue: queue.Queue):
+    def __init__(self, src: Path, dst: Path, dpi: int, jpeg: int, clean: bool,
+                 image_only, ui_queue: queue.Queue):
         super().__init__(daemon=True)
         self.src = src
         self.dst = dst
         self.dpi = dpi
         self.jpeg = jpeg
         self.clean = clean
+        self.image_only = image_only
         self.ui_queue = ui_queue
         self.cancel_flag = threading.Event()
 
@@ -479,6 +947,9 @@ class CompressWorker(threading.Thread):
                 self.src, self.dst, self.dpi, self.jpeg, self.clean,
                 progress_cb=lambda i, n: self.ui_queue.put(("img", (i, n)))
                 if not self.cancel_flag.is_set() else None,
+                status_cb=lambda s: self.ui_queue.put(("status", s))
+                if not self.cancel_flag.is_set() else None,
+                image_only=self.image_only,
             )
             if self.cancel_flag.is_set():
                 self.ui_queue.put(("cancelled", None))
@@ -502,8 +973,12 @@ class App(BaseTk):
         self.preset_var = tk.StringVar()
         self.dpi_var = tk.IntVar()
         self.jpeg_var = tk.IntVar()
+        # True = el usuario movio la escala a mano; el preset no lo pisa
+        self._dpi_custom = False
+        self._jpeg_custom = False
         self.clean_var = tk.BooleanVar(value=True)
         self.same_dir_var = tk.BooleanVar(value=False)
+        self.image_only_var = tk.BooleanVar(value=False)
         self.ui_queue: queue.Queue = queue.Queue()
         self.worker: CompressWorker | None = None
         self._last_result = None  # (src, dst)
@@ -541,7 +1016,7 @@ class App(BaseTk):
         ttk.Label(row1, text="Calidad:").pack(side="left")
         self.preset_box = ttk.Combobox(
             row1, textvariable=self.preset_var, state="readonly", width=30,
-            values=[PRESETS[k]["label"] for k in PRESET_ORDER],
+            values=[PRESETS[k]["label"] for k in PRESET_ORDER] + ["Personalizado"],
         )
         self.preset_box.pack(side="left", padx=6)
         self.preset_box.bind("<<ComboboxSelected>>", self._on_preset_change)
@@ -557,6 +1032,14 @@ class App(BaseTk):
                                     orient="horizontal", length=90)
         self.jpeg_scale.pack(side="left", padx=4)
         ttk.Label(row1, textvariable=self.jpeg_var, width=3).pack(side="left")
+        # Arrastre manual de las escalas = valores personalizados
+        def _mark_custom(var_name):
+            setattr(self, var_name, True)
+            self.preset_var.set("Personalizado")
+        self.dpi_scale.bind("<ButtonRelease-1>", lambda e: _mark_custom("_dpi_custom"))
+        self.dpi_scale.bind("<KeyRelease>", lambda e: _mark_custom("_dpi_custom"))
+        self.jpeg_scale.bind("<ButtonRelease-1>", lambda e: _mark_custom("_jpeg_custom"))
+        self.jpeg_scale.bind("<KeyRelease>", lambda e: _mark_custom("_jpeg_custom"))
 
         row2 = ttk.Frame(opts)
         row2.pack(fill="x", pady=2)
@@ -565,6 +1048,8 @@ class App(BaseTk):
         ttk.Checkbutton(row2, text="Guardar como <nombre>-comprimido.pdf junto al original",
                         variable=self.same_dir_var,
                         command=self._on_same_dir_change).pack(side="left", padx=(16, 0))
+        ttk.Checkbutton(row2, text="PDF de solo imágenes (saltar análisis)",
+                        variable=self.image_only_var).pack(side="left", padx=(16, 0))
         ttk.Label(row2, text="(0 en DPI/JPEG = valor del preset)",
                   foreground="#666").pack(side="right")
 
@@ -638,31 +1123,48 @@ class App(BaseTk):
         key = self.cfg.get("preset", "media")
         if key not in PRESETS:
             key = "media"
-        self.preset_var.set(PRESETS[key]["label"])
+        # Valores guardados != 0 = personalizados por el usuario
+        self._dpi_custom = bool(int(self.cfg.get("dpi") or 0))
+        self._jpeg_custom = bool(int(self.cfg.get("jpeg") or 0))
+        if self._dpi_custom or self._jpeg_custom:
+            self.preset_var.set("Personalizado")
+        else:
+            self.preset_var.set(PRESETS[key]["label"])
         dpi = int(self.cfg.get("dpi") or PRESETS[key]["dpi"])
         jpeg = int(self.cfg.get("jpeg") or PRESETS[key]["jpeg"])
         self.dpi_var.set(dpi)
         self.jpeg_var.set(jpeg)
         self.clean_var.set(bool(self.cfg.get("clean", True)))
         self.same_dir_var.set(bool(self.cfg.get("same_dir", False)))
+        self.image_only_var.set(bool(self.cfg.get("image_only", False)))
         self.out_var.set(self.cfg.get("out_dir", ""))
         self._on_same_dir_change()
 
     def _on_preset_change(self, event=None):
-        key = self._preset_key_for_label(self.preset_var.get())
+        label = self.preset_var.get()
+        if label == "Personalizado":
+            # El usuario lo eligio a mano: conservar los valores actuales
+            self._dpi_custom = True
+            self._jpeg_custom = True
+            return
+        key = self._preset_key_for_label(label)
         p = PRESETS[key]
-        # Solo pisar DPI/JPEG si el usuario no los personalizo (0 = heredado)
-        self.dpi_var.set(int(self.cfg.get("dpi") or p["dpi"]))
-        self.jpeg_var.set(int(self.cfg.get("jpeg") or p["jpeg"]))
+        # El preset manda: repone DPI/JPEG y limpia la marca de personalizado
+        self.dpi_var.set(int(p["dpi"]))
+        self.jpeg_var.set(int(p["jpeg"]))
+        self._dpi_custom = False
+        self._jpeg_custom = False
 
     def _collect_config(self) -> dict:
         key = self._preset_key_for_label(self.preset_var.get())
         cfg = dict(self.cfg)
         cfg["preset"] = key
-        cfg["dpi"] = int(self.dpi_var.get())
-        cfg["jpeg"] = int(self.jpeg_var.get())
+        # 0 = heredar del preset; solo se guarda valor si el usuario lo toco
+        cfg["dpi"] = int(self.dpi_var.get()) if self._dpi_custom else 0
+        cfg["jpeg"] = int(self.jpeg_var.get()) if self._jpeg_custom else 0
         cfg["clean"] = bool(self.clean_var.get())
         cfg["same_dir"] = bool(self.same_dir_var.get())
+        cfg["image_only"] = bool(self.image_only_var.get())
         out_val = self.out_var.get().strip()
         if out_val.lower().endswith(".pdf"):
             out_val = str(Path(out_val).parent)
@@ -769,7 +1271,8 @@ class App(BaseTk):
         dpi = int(cfg.get("dpi") or PRESETS[cfg["preset"]]["dpi"])
         jpeg = int(cfg.get("jpeg") or PRESETS[cfg["preset"]]["jpeg"])
         clean = bool(cfg.get("clean", True))
-        return src, dst, dpi, jpeg, clean
+        image_only = True if cfg.get("image_only") else None
+        return src, dst, dpi, jpeg, clean, image_only
 
     def _start(self):
         if self.worker and self.worker.is_alive():
@@ -777,7 +1280,7 @@ class App(BaseTk):
         params = self._params()
         if params is None:
             return
-        src, dst, dpi, jpeg, clean = params
+        src, dst, dpi, jpeg, clean, image_only = params
         if dst.exists():
             if not messagebox.askyesno(
                 "Sobrescribir",
@@ -788,7 +1291,8 @@ class App(BaseTk):
         self.cfg = self._collect_config()
         save_config(self.cfg)
 
-        self.worker = CompressWorker(src, dst, dpi, jpeg, clean, self.ui_queue)
+        self.worker = CompressWorker(src, dst, dpi, jpeg, clean, image_only,
+                                     self.ui_queue)
         self.worker.start()
         self.start_btn.config(state="disabled")
         self.cancel_btn.config(state="normal")
@@ -887,6 +1391,8 @@ class App(BaseTk):
                 self.progress["value"] = pct
                 self.img_lbl.config(text=f"Imagenes: {i}/{n}")
                 self._set_status(f"Procesando imagenes {i}/{n}...")
+        elif kind == "status":
+            self._set_status(str(payload))
         elif kind == "done":
             stats = payload
             if self.worker is not None:
@@ -903,8 +1409,10 @@ class App(BaseTk):
                 mb_out = dst.stat().st_size / 1e6
                 pct = (1 - mb_out / mb_in) * 100 if mb_in else 0
                 sign = "-" if pct >= 0 else "+"
+                modo = "imagenes" if stats.get("modo") == "imagenes" else "normal"
                 self.result_lbl.config(
                     text=f"{mb_in:.2f} MB -> {mb_out:.2f} MB  ({sign}{abs(pct):.0f}%)   "
+                         f"|   modo: {modo}   "
                          f"|   imagenes: {stats['imagenes']}/{stats['imagenes_total']}   "
                          f"|   adjuntos quitados: {stats['adjuntos']}"
                 )
